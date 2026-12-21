@@ -1,0 +1,19 @@
+# Enforce LF line endings across platforms (prevents Windows CRLF churn and keeps gradlew runnable on Linux CI)
+* text=auto eol=lf
+
+# Windows batch / PowerShell scripts
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
+# Binary files
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.webp binary
+*.ico binary
+*.jar binary
+*.keystore binary
+*.jks binary
+*.so binary
+*.apk binary

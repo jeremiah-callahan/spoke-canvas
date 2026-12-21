@@ -7,7 +7,7 @@ description: Engineering rules, TDD requirements, simplicity/reuse principles, l
 ## 1. Scope & Target Platform
 - **Project:** **SpokeCanvas** — an independent, open-source (GPL-3.0) native Android app to control Balight / Swaglight programmable bike wheel lights on modern Android phones.
 - **Primary hardware target:** **Swaglight Quad** (`S` / Super mode, BLE GATT). Keep protocol abstractions clean so Duo (`M`) / Ranger (`L`) support can be added later if desired, without duplicating UI screens.
-- **App platform:** Native Android (**Kotlin + Jetpack Compose**), offline-first.
+- **App platform:** Native Android (**Kotlin + Jetpack Compose**), offline-first, `applicationId = io.github.jeremiahcallahan.spokecanvas`, `minSdk = 31` (Android 12+), targeting the latest stable Android SDK (Android 17 / API 37).
 - **Clean-room & repo hygiene:** Treat local `apk/`, `unpacked/`, and `analysis/` directories as **read-only, gitignored** reference material. Never commit vendor APKs, decompiled source, proprietary images/GIFs/audio, or vendor API keys.
 
 ## 2. Simplicity & Reuse-Before-Create
@@ -40,7 +40,7 @@ description: Engineering rules, TDD requirements, simplicity/reuse principles, l
 
 ## 6. Clean-Room Built-In Assets
 - **Procedural presets only:** All built-in starter wheel presets must be generated in pure Kotlin inside `:imaging` — never copy or bundle vendor `.png` or `.gif` theme files.
-- **Native Android alarm audio:** Anti-theft alerts (`CMD 0x0F`) must use Android's built-in alarm audio (`RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)` or `ToneGenerator`) with zero bundled audio files.
+- **Native Android alarm audio:** Anti-theft alerts (`CMD 0x0F`) must use Android's built-in alarm audio (`RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)` or `ToneGenerator`) with zero bundled audio files. On Android 17 (API 37+), start the `connectedDevice` foreground service while the app is visible (when arming lock) or alert via a high-priority alarm notification channel so background audio hardening never silences alerts.
 
 ## 7. Protocol Fidelity & Golden-Vector Testing
 - **Never guess wire bytes:** Every opcode (`0x01`–`0x13`), header/trailer (`6868 ... 16`), checksum, byte order, and polar pixel mapping must cite its verified source in `docs/protocol.md` (derived from reverse-engineering and validated against physical hardware).
@@ -52,10 +52,11 @@ description: Engineering rules, TDD requirements, simplicity/reuse principles, l
 - **No `Thread.sleep`:** Use Kotlin coroutines (`Flow`, `Channel`, `Mutex`, `withTimeout`) instead of blocking sleeps or polling loops.
 - **Explicit timeouts & cancellation:** Every BLE operation and image transfer must support structured cancellation, bounded retries, explicit timeouts, and clean resource disposal on disconnect.
 
-## 9. Zero-Network Privacy & Minimal Permissions Invariant
+## 9. Zero-Network Privacy, Minimal Permissions & Offline Security Invariants
 - **No `INTERNET` permission:** The app must **never** declare `android.permission.INTERNET` (or any network/cleartext permissions). Enforce this with an automated manifest test.
+- **No location permissions:** With `minSdk = 31`, omit `ACCESS_FINE_LOCATION`, `ACCESS_COARSE_LOCATION`, and all pre-Android-12 Bluetooth permission branching. Declare only `BLUETOOTH_SCAN` (`android:usesPermissionFlags="neverForLocation"`) and `BLUETOOTH_CONNECT` (enforced by automated manifest test).
 - **No third-party trackers or dead backends:** Zero analytics, crash-reporting, ad, social-sharing, or proprietary map SDKs (no MobTech/ShareSDK, AMap, Umeng, or cloud accounts).
-- **Minimal runtime permissions:** Use Android 12+ `BLUETOOTH_SCAN` (`android:usesPermissionFlags="neverForLocation"`) and `BLUETOOTH_CONNECT`. Keep Camera and Location permissions strictly absent or optional.
+- **Untrusted BLE & media hardening:** Validate all incoming BLE frame headers, lengths, checksums, and trailers strictly; only auto-connect to explicitly user-paired MAC addresses; bound decoded photo/GIF dimensions and frame counts to prevent OOM; keep internal components `android:exported="false"` and set `android:allowBackup="false"`.
 
 ## 10. Incremental Delivery & Documentation Hygiene
 - Work in **small vertical slices** (one working, tested capability at a time — e.g., Handshake + Device Info → Brightness/Sleep → Single Image Upload → GIF/Albums → On-Device Manager → DIY Editor).

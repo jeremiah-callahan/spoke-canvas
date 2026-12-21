@@ -14,7 +14,11 @@ The original app duplicated its main UI across **three hardware models** (select
 | **Swaglight Duo** | `M` (`BALIGHT_MODE_M_VERSION`) | BLE / Standard command set | Images/GIFs, brightness, play interval, sleep/wake, reverse display, on-device photo management, battery/riding stats (no map screen) |
 | **Swaglight Ranger** | `L` (`BALIGHT_MODE_L_VERSION` / "Low") | BLE "Low Mode" (`E2`–`E5` opcodes) | Simpler polar/RGB pixel streaming (`parseLowModeImageData`, `assets/L/balight_data.properties`), brightness/play-gap/rename, no anti-theft lock or battery telemetry |
 
-> **Primary target locked in:** **Swaglight Quad** (`S` / Super mode, BLE GATT). Protocol abstractions will stay clean so Duo (`M`) / Ranger (`L`) support can be added later without duplicating UI screens.
+> **Primary target & Android baseline locked in:**
+> - **Hardware:** **Swaglight Quad** (`S` / Super mode, BLE GATT). Protocol abstractions will stay clean so Duo (`M`) / Ranger (`L`) support can be added later without duplicating UI screens.
+> - **Package ID:** `io.github.jeremiahcallahan.spokecanvas`
+> - **SDK baseline:** `minSdk = 31` (Android 12+), targeting Android 17 (API 37) / latest stable SDK.
+> - **Permissions baseline:** **Zero `INTERNET` permission** and **zero `ACCESS_FINE_LOCATION` / `ACCESS_COARSE_LOCATION` permissions** — omit all pre-Android-12 Bluetooth permission branching and use only `BLUETOOTH_SCAN` (`neverForLocation`) + `BLUETOOTH_CONNECT`.
 
 ---
 
@@ -24,7 +28,7 @@ Every feature required to pair, control, and push visuals to the lights complete
 
 | ID | Feature | Original Implementation | Redesign Plan & Notes |
 |---|---|---|---|
-| **C-01** | **BLE / Bluetooth Discovery & Pairing** | `BindGuideActivity`, `BleDeviceListActivity`, `DeviceListActivity` | Scan for Swaglight/Balight devices (MAC prefix `00:15:83` or name `Balight`/`Swaglight`, GATT services `0000ffe0`/`0000ff00`/`0000fff0`, or Classic SPP `00001101`). Support Android 12+ `BLUETOOTH_SCAN` / `BLUETOOTH_CONNECT` (`neverForLocation`) so GPS isn't required. |
+| **C-01** | **BLE / Bluetooth Discovery & Pairing** | `BindGuideActivity`, `BleDeviceListActivity`, `DeviceListActivity` | Scan for Swaglight/Balight devices (MAC prefix `00:15:83` or name `Balight`/`Swaglight`, GATT services `0000ffe0`/`0000ff00`/`0000fff0`). With `minSdk = 31`, completely omit `ACCESS_FINE_LOCATION` / `ACCESS_COARSE_LOCATION` and all pre-Android-12 Bluetooth permission branching — use only `BLUETOOTH_SCAN` (`neverForLocation`) + `BLUETOOTH_CONNECT`. |
 | **C-02** | **3-Color Pairing Verification Flow** | `BindGuideActivity` (`BalightLedView`, `CirclePaint`) | Original flow: hold power button 5s → light shows 3 color segments (red/green/blue/black) → user taps matching ring colors in app to identify & bind that unit. Verify whether your hardware requires this match or if direct BLE scan+connect works. |
 | **C-03** | **Front & Rear Wheel Device Slots** | `DeviceListActivity`, `BalightActivity` (`leftBicycleBtn` / `rightBicycleBtn`), SQLite `device` table | Manage multiple paired lights assigned to **Front Wheel** and **Back Wheel** slots; quick-switch active wheel connection and show online/offline status. |
 | **C-04** | **Device Handshake & Info Query** | `BluetoothServiceImp` (`CMD 0x01` Init, `CMD 0x02` GetDeviceInfo) | Query hardware capabilities (`mainVersion`, `minVersion`, `maxPdu`, `firstLEDOffSetCenter`, `ledNumPerLightBar`, `regCovNum`, `maxFrameCount`, `devContainerCapacity`), battery level, sleep/lock status, and list of stored image IDs. **Skip `CMD 0x13` + online `api.balight.com/ClipInfo/isClipInfoExit.do` DRM check!** |
@@ -35,7 +39,7 @@ Every feature required to pair, control, and push visuals to the lights complete
 | **C-09** | **Picture Interval / Play Gap & GIF Speed** | `PlayGapSettingActivity`, `PlayGapBriNesActivity` | Configure slideshow interval (seconds/milliseconds) and GIF frame rate, plus playback order (**Custom order** vs **Random play**). |
 | **C-10** | **Sleep / Wake Control** | `SleepSettingActivity`, `RidingActivity` (`CMD 0x0B` Dormant, `CMD 0x0C` Wakeup, `CMD 0x11` ConfigSleepMode) | Put light into standby/sleep, wake it up, and configure auto-sleep timeout interval. |
 | **C-11** | **Reverse / Mirror Display** | `ReverseSettingActivity` | Flip/mirror displayed images depending on which side of the wheel the light bar is mounted on. |
-| **C-12** | **Anti-Theft Lock & Movement Alert** *(Quad/S)* | `HomeActivity` (`CMD 0x06` Lock, `CMD 0x07` Unlock, `CMD 0x0F` Alert, `balight_alert.mp3`) | Lock/unlock the light; show phone alert dialog and play **Android's native alarm audio** via `RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)` (or `ToneGenerator`) instead of bundling `balight_alert.mp3`. Zero audio files to bundle, and integrates cleanly with Android's alarm volume channel. |
+| **C-12** | **Anti-Theft Lock & Movement Alert** *(Quad/S)* | `HomeActivity` (`CMD 0x06` Lock, `CMD 0x07` Unlock, `CMD 0x0F` Alert, `balight_alert.mp3`) | Lock/unlock the light; show phone alert dialog and play **Android's native alarm audio** via `RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)` (or `ToneGenerator`) instead of bundling `balight_alert.mp3`. Zero audio files to bundle, and integrates cleanly with Android's alarm volume channel. *(Android 17 / API 37 note: arm lock via a user-started `connectedDevice` foreground service with While-In-Use capability, or trigger a high-priority alarm notification channel so background audio restrictions don't silence alerts.)* |
 | **C-13** | **Rename & Unpair Device** | `ChgDevNameActivity` (`CMD 0x0D` / `E5` ChangeDevName) | Change the Bluetooth advertised nickname (max 25 chars) or unpair/forget a light. |
 
 ### Bluetooth Protocol Command Reference (Extracted from `Utils.java` & `BluetoothServiceImp.java`)
@@ -86,7 +90,7 @@ Features from the original "Riding" tab (`RidingActivity`, `RidingMActivity`, `R
 | ID | Feature | Original Implementation | Redesign Plan & Notes |
 |---|---|---|---|
 | **R-01** | **Battery Level Display** | `RidingActivity` / `RidingMActivity` (`showBetteryViewLevel`, from `CMD 0x02`) | Show battery percentage right on the main device card/header instead of burying it in a separate Riding tab. |
-| **R-02** | **Speedometer (Wheel Sensor / GPS)** | `Riding*Activity`, `GPSService` (`LocationManager`), `Utils.parseDeviceSpeedInfo` (`CMD 0x10`) | Display current speed, max speed, distance, and elapsed ride time. Prefer wheel Hall-sensor speed (`CMD 0x10`) when available so GPS permission stays completely optional. |
+| **R-02** | **Speedometer (Wheel Hall Sensor)** | `Riding*Activity`, `GPSService` (`LocationManager`), `Utils.parseDeviceSpeedInfo` (`CMD 0x10`) | Display current speed, max speed, distance, and elapsed ride time using **only the wheel Hall-effect sensor (`CMD 0x10`)** — drop phone `GPSService` completely so the app never requests any location permissions. |
 | **R-03** | **Local Ride History** | SQLite `runData`, `runSpeed`, `gps` tables (`BlueLockProvider`) | Optional lightweight ride log (start/end time, distance, max speed). |
 | **R-04** | **Ride Route Map** | `RidingActivityMapFragment` (AMap Chinese maps) | **Drop AMap.** Either omit maps completely (most riders use Strava/Komoot/Google Maps) or, if wanted later, use **MapLibre / OpenStreetMap** with zero telemetry. |
 
@@ -122,10 +126,10 @@ Do **not** migrate any of the following:
 
 ## 6. Recommended Build Phases
 
-1. **Phase 0 — Hardware & Protocol Verification (Decompile & Probe)**
-   - Confirm your exact Swaglight model (Quad / Duo / Ranger).
-   - Decompile `Utils.java`, `BalightObject.java`, `BitmapEncode.java`, `BluetoothLeService.java`, and `BindGuideActivity.java` (e.g., via `jadx`) to extract exact byte layouts, checksum algorithm, and polar pixel mapping.
-   - Test handshake (`0x01` → `0x02`) directly against your physical light (e.g., via a quick Python `bleak` script on Windows before writing mobile UI!).
+1. **Phase 0 — Hardware, Protocol & Offline-Impact Verification (Decompile & Probe)**
+   - **Enumerate all services/features impacted by omitting `android.permission.INTERNET` and `ACCESS_*_LOCATION`** (confirming every original call site is cleanly bypassed, replaced locally, or dropped — including `VerifyClipInfo` / `isClipInfoExit.do`, `GPSService`, AMap, ShareSDK, cloud gallery, accounts, Help/Terms, and `neverForLocation` BLE scan filtering).
+   - Extract exact Swaglight Quad (`S`) byte layouts, framing (`6868 ... 16`), checksum algorithm, commands (`0x01`–`0x13`), 3-color pairing behavior (`BindGuideActivity`), and polar pixel mapping (`Utils`, `BalightObject`, `BitmapEncode`, `BluetoothLeService`) into `docs/protocol.md`.
+   - Test handshake (`0x01` → `0x02`) directly against your physical Quad (e.g., via a quick Python `bleak` script on Windows before writing mobile UI!).
 2. **Phase 1 — Minimal Working Controller (MVP)**
    - Features: `C-01`, `C-03`, `C-04`, `C-05`, `C-06`, `C-08`, `C-10`, `M-01` (pure-Kotlin procedural presets in `:imaging`), `M-02`.
    - Connect to light, show battery/device info, toggle sleep/brightness, generate a procedural preset or pick a local image/GIF, encode & upload, and play.
