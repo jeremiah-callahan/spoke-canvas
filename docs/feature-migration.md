@@ -35,7 +35,7 @@ Every feature required to pair, control, and push visuals to the lights complete
 | **C-09** | **Picture Interval / Play Gap & GIF Speed** | `PlayGapSettingActivity`, `PlayGapBriNesActivity` | Configure slideshow interval (seconds/milliseconds) and GIF frame rate, plus playback order (**Custom order** vs **Random play**). |
 | **C-10** | **Sleep / Wake Control** | `SleepSettingActivity`, `RidingActivity` (`CMD 0x0B` Dormant, `CMD 0x0C` Wakeup, `CMD 0x11` ConfigSleepMode) | Put light into standby/sleep, wake it up, and configure auto-sleep timeout interval. |
 | **C-11** | **Reverse / Mirror Display** | `ReverseSettingActivity` | Flip/mirror displayed images depending on which side of the wheel the light bar is mounted on. |
-| **C-12** | **Anti-Theft Lock & Movement Alert** *(Quad/S)* | `HomeActivity` (`CMD 0x06` Lock, `CMD 0x07` Unlock, `CMD 0x0F` Alert, `balight_alert.mp3`) | Lock/unlock the light; play phone alert dialog + sound if the wheel light sends a movement/theft alert (`CMD 0x0F`). |
+| **C-12** | **Anti-Theft Lock & Movement Alert** *(Quad/S)* | `HomeActivity` (`CMD 0x06` Lock, `CMD 0x07` Unlock, `CMD 0x0F` Alert, `balight_alert.mp3`) | Lock/unlock the light; show phone alert dialog and play **Android's native alarm audio** via `RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)` (or `ToneGenerator`) instead of bundling `balight_alert.mp3`. Zero audio files to bundle, and integrates cleanly with Android's alarm volume channel. |
 | **C-13** | **Rename & Unpair Device** | `ChgDevNameActivity` (`CMD 0x0D` / `E5` ChangeDevName) | Change the Bluetooth advertised nickname (max 25 chars) or unpair/forget a light. |
 
 ### Bluetooth Protocol Command Reference (Extracted from `Utils.java` & `BluetoothServiceImp.java`)
@@ -70,7 +70,7 @@ Features that enrich creating and organizing graphics for the wheel lights.
 
 | ID | Feature | Original Implementation | Redesign Plan & Notes |
 |---|---|---|---|
-| **M-01** | **Built-in Theme Presets** | `assets/balight_theme_*.png`, `default_*.gif`, `assets/M/*`, `assets/L/*`, `BalightDefaultPhoto.c` | Ship a clean bundled pack of starter animations & wheel patterns (can reuse/adapt or create crisp new SVG/PNG/GIF wheel graphics). |
+| **M-01** | **Built-in Theme Presets (Procedural)** | `assets/balight_theme_*.png`, `default_*.gif`, `assets/M/*`, `assets/L/*`, `BalightDefaultPhoto.c` | **Generate all starter presets directly in pure Kotlin code inside `:imaging`** (e.g., rainbow spirals, pulsing rings, pinwheels, starbursts, neon stripes, safety strobes) — completely replacing all original `.png` and `.gif` vendor files with zero bundled proprietary media. |
 | **M-02** | **Import Local Images & GIFs** | `HomeActivity` / `BalightActivity` (`ACTION_PICK` / `GET_CONTENT`, 1 MB GIF check) | Replace brittle legacy file-path cursor code with the modern Android **Photo Picker** / `ACTION_OPEN_DOCUMENT`, supporting PNG, JPG, WebP, and animated GIFs with automatic resizing. |
 | **M-03** | **Local Albums / Playlists** | `AlbumListActivity`, `AlbumSelectActivity`, SQLite `albumRecord` & `albumItemRecord` (max 8 photos/album) | Group favorite images/GIFs into named playlists (e.g., "Night Commute", "Group Ride") for one-tap upload to a wheel. |
 | **M-04** | **Multi-Photo to GIF Merger** | `BalightActivity` (`mergeBtnLayout`), `GifMaker`, `AnimatedGifMaker`, `LZWEncoder`, `NeuQuant` | Select multiple still images and combine them into an animated GIF with configurable frame delay. |
@@ -110,6 +110,9 @@ Do **not** migrate any of the following:
 
 ## 5. High-Value Modernization Upgrades (Beyond the Original App)
 
+- **Clean-Room Built-in Assets (Zero Proprietary Media):**
+  - Replace all original `.png` and `.gif` theme assets with **pure-Kotlin procedural preset generators** inside `:imaging`.
+  - Replace `balight_alert.mp3` with **Android's built-in alarm audio** (`RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)` or `ToneGenerator`) for anti-theft `CMD 0x0F` alerts.
 - **Live Spinning-Wheel POV Preview:** Simulate how an image/GIF will actually look on a spinning bicycle wheel (with inner hub dead-zone and actual LED count) *before* spending seconds uploading it over BLE.
 - **100% Offline-First, Zero-Network Permission:** Declare **no `INTERNET` permission at all** in the redesigned app — guaranteeing privacy by construction.
 - **Reliable BLE State Machine:** Proper GATT operation queue, MTU negotiation, disconnect/auto-reconnect handling, and clear transfer progress/cancel controls (fixing the flaky `Thread.sleep` loops in the original `BluetoothLeService`).
@@ -124,10 +127,10 @@ Do **not** migrate any of the following:
    - Decompile `Utils.java`, `BalightObject.java`, `BitmapEncode.java`, `BluetoothLeService.java`, and `BindGuideActivity.java` (e.g., via `jadx`) to extract exact byte layouts, checksum algorithm, and polar pixel mapping.
    - Test handshake (`0x01` → `0x02`) directly against your physical light (e.g., via a quick Python `bleak` script on Windows before writing mobile UI!).
 2. **Phase 1 — Minimal Working Controller (MVP)**
-   - Features: `C-01`, `C-03`, `C-04`, `C-05`, `C-06`, `C-08`, `C-10`, `M-01`, `M-02`.
-   - Connect to light, show battery/device info, toggle sleep/brightness, pick a preset or local image/GIF, encode & upload, and play.
+   - Features: `C-01`, `C-03`, `C-04`, `C-05`, `C-06`, `C-08`, `C-10`, `M-01` (pure-Kotlin procedural presets in `:imaging`), `M-02`.
+   - Connect to light, show battery/device info, toggle sleep/brightness, generate a procedural preset or pick a local image/GIF, encode & upload, and play.
 3. **Phase 2 — Full Device & Library Management**
-   - Features: `C-02` (if hardware needs it), `C-07`, `C-09`, `C-11`, `C-12`, `C-13`, `M-03`, `M-04`.
+   - Features: `C-02` (if hardware needs it), `C-07`, `C-09`, `C-11`, `C-12` (native Android alarm audio via `RingtoneManager.TYPE_ALARM` / `ToneGenerator` instead of `balight_alert.mp3`), `C-13`, `M-03`, `M-04`.
    - On-device flash manager, playlists/albums, slideshow intervals, reverse display, lock/alarm, rename, and GIF merger.
 4. **Phase 3 — Creative & Riding Extras**
    - Features: `M-05` (circular wheel DIY editor + live POV preview), `R-01`–`R-03` (battery & speed/riding dashboard).

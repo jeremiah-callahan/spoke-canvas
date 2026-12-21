@@ -1,5 +1,5 @@
 ---
-description: Engineering rules, TDD requirements, architecture boundaries, clean-room repo hygiene, and privacy invariants for SpokeCanvas.
+description: Engineering rules, TDD requirements, simplicity/reuse principles, latest-dependency standards, architecture boundaries, clean-room asset rules, and privacy invariants for SpokeCanvas.
 ---
 
 # SpokeCanvas — Project Rules
@@ -10,37 +10,53 @@ description: Engineering rules, TDD requirements, architecture boundaries, clean
 - **App platform:** Native Android (**Kotlin + Jetpack Compose**), offline-first.
 - **Clean-room & repo hygiene:** Treat local `apk/`, `unpacked/`, and `analysis/` directories as **read-only, gitignored** reference material. Never commit vendor APKs, decompiled source, proprietary images/GIFs/audio, or vendor API keys.
 
-## 2. Mandatory Test-Driven Development (Red → Green → Refactor)
+## 2. Simplicity & Reuse-Before-Create
+- **Search before creating:** Before adding any new module, class, file, or helper function, inspect existing code first to see if an existing element can be reused or cleanly extended (e.g., via a new parameter, default argument, sealed variant, or adjusted return type) rather than creating a parallel one.
+- **Avoid premature abstraction:** Do not introduce speculative interfaces with only one implementation — except true hardware/IO test seams (such as `BleTransport`, clock, or dispatcher injection) required for deterministic testing.
+- **Keep code lean:** Prefer small, cohesive functions and delete dead code immediately instead of commenting it out.
+
+## 3. Latest Stable Dependencies & Tooling
+- **Latest stable versions:** Use the latest **stable** releases of Gradle, AGP, Kotlin, Jetpack Compose BOM, AndroidX, Coroutines, and test libraries. Avoid alpha/beta or deprecated APIs unless strictly required by a verified platform/hardware issue.
+- **Centralized version catalog:** Pin all plugin and library versions in `gradle/libs.versions.toml` — never hardcode dependency versions inside module `build.gradle.kts` files.
+- **Minimal dependency footprint:** Prefer Kotlin stdlib and official AndroidX/Jetpack libraries over third-party dependencies.
+
+## 4. Mandatory Test-Driven Development (Red → Green → Refactor)
 1. **Test first, always:** For every protocol command, frame parser, polar pixel encoder, GIF processor, BLE transfer state machine, repository, and ViewModel behavior, write a failing unit test *before* writing or modifying production code.
 2. **Verify failure first (Red):** Run the test to confirm it fails for the expected reason before implementing the fix or feature.
 3. **Minimal implementation (Green):** Write the cleanest production code that makes the test pass, then refactor while keeping all tests green.
 4. **Bug fixes require regression tests:** Every bug fix must start with a failing test that reproduces the bug.
-5. **Completion gate:** No task or milestone is complete until the full unit test suite (`./gradlew testDebugUnitTest`) and lint/static checks pass with **zero skipped, ignored, or commented-out tests**.
+5. **Deterministic tests:** Inject `CoroutineDispatcher` (using `TestDispatcher` in tests), time/clock sources, and `Random` into `:core` and `:ble` classes so retry delays, timeouts, and random slideshow order run deterministically in milliseconds with zero real sleeps.
+6. **Completion gate:** No task or milestone is complete until `./gradlew testDebugUnitTest`, formatting checks, and compiler/Android Lint checks pass with **zero skipped, ignored, or commented-out tests** and zero new warnings.
 
-## 3. Hardware-Isolated Clean Architecture
+## 5. Hardware-Isolated Clean Architecture & Typed Errors
 - **Pure JVM core modules (`:protocol`, `:imaging`, `:core`):**
   - Must have **zero `android.*` imports** so ~90% of app logic runs fast on the JVM without a phone or emulator.
-  - Own frame encoding/decoding, checksums, command/response models, polar LED pixel mapping, GIF frame extraction, and the chunked transfer / retry / timeout state machine.
+  - Own frame encoding/decoding, checksums, command/response models, polar LED pixel mapping, procedural wheel presets, GIF frame extraction, and the chunked transfer / retry / timeout state machine.
 - **Thin Android shell (`:ble`, `:app`):**
   - Hide Android `BluetoothGatt` / `BluetoothLeScanner` behind a `BleTransport` interface.
   - Provide a deterministic **`FakeSwaglightPeripheral`** test double in tests to cover connect, handshake, chunked image upload, packet loss/retry, timeout, mid-transfer disconnect, and anti-theft alert (`CMD 0x0F`) flows end-to-end.
+- **Typed errors (no swallowed exceptions):** Model protocol, imaging, and BLE failures as explicit sealed types (e.g., `BadChecksum`, `Timeout`, `Disconnected`, `FlashFull`) rather than catching generic `Exception` and returning `null` or silently logging.
 - **UI architecture:** Single unified Jetpack Compose UI driven by immutable state (`StateFlow`) and hardware capability flags — never duplicate screens per hardware variant.
 
-## 4. Protocol Fidelity & Golden-Vector Testing
+## 6. Clean-Room Built-In Assets
+- **Procedural presets only:** All built-in starter wheel presets must be generated in pure Kotlin inside `:imaging` — never copy or bundle vendor `.png` or `.gif` theme files.
+- **Native Android alarm audio:** Anti-theft alerts (`CMD 0x0F`) must use Android's built-in alarm audio (`RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)` or `ToneGenerator`) with zero bundled audio files.
+
+## 7. Protocol Fidelity & Golden-Vector Testing
 - **Never guess wire bytes:** Every opcode (`0x01`–`0x13`), header/trailer (`6868 ... 16`), checksum, byte order, and polar pixel mapping must cite its verified source in `docs/protocol.md` (derived from reverse-engineering and validated against physical hardware).
 - **Golden byte-vector tests:** Every command builder, response parser, and polar image encoder must have deterministic golden-vector unit tests matching the verified wire format.
 - **Skip defunct DRM:** Do **not** implement the legacy online clip check (`api.balight.com/ClipInfo/isClipInfoExit.do`); proceed directly from Init (`0x01`) to GetDeviceInfo (`0x02`) unless hardware testing proves `0x13` is locally required.
 
-## 5. BLE Concurrency & Hardware Safety
+## 8. BLE Concurrency & Hardware Safety
 - **Serialized GATT queue:** All GATT characteristic writes, reads, and descriptor updates must run through a single serialized coroutine queue. Never issue overlapping BLE operations.
 - **No `Thread.sleep`:** Use Kotlin coroutines (`Flow`, `Channel`, `Mutex`, `withTimeout`) instead of blocking sleeps or polling loops.
 - **Explicit timeouts & cancellation:** Every BLE operation and image transfer must support structured cancellation, bounded retries, explicit timeouts, and clean resource disposal on disconnect.
 
-## 6. Zero-Network Privacy & Minimal Permissions Invariant
+## 9. Zero-Network Privacy & Minimal Permissions Invariant
 - **No `INTERNET` permission:** The app must **never** declare `android.permission.INTERNET` (or any network/cleartext permissions). Enforce this with an automated manifest test.
 - **No third-party trackers or dead backends:** Zero analytics, crash-reporting, ad, social-sharing, or proprietary map SDKs (no MobTech/ShareSDK, AMap, Umeng, or cloud accounts).
 - **Minimal runtime permissions:** Use Android 12+ `BLUETOOTH_SCAN` (`android:usesPermissionFlags="neverForLocation"`) and `BLUETOOTH_CONNECT`. Keep Camera and Location permissions strictly absent or optional.
 
-## 7. Incremental Delivery & Documentation Hygiene
+## 10. Incremental Delivery & Documentation Hygiene
 - Work in **small vertical slices** (one working, tested capability at a time — e.g., Handshake + Device Info → Brightness/Sleep → Single Image Upload → GIF/Albums → On-Device Manager → DIY Editor).
 - Keep `README.md`, `docs/protocol.md`, and `docs/feature-migration.md` updated whenever a milestone or protocol discovery lands.

@@ -43,6 +43,14 @@ python scripts/deep_audit.py > analysis/deep_audit.txt
 python scripts/extract_features.py
 ```
 
+## Acknowledgments & Trademark Notice
+
+SpokeCanvas is an independent, clean-room open-source project created to preserve and extend the usability of **Swaglight** and **Balight** programmable bike wheel lights on modern Android phones after official app support ended.
+
+- Credit to **LeMaker** (original Balight hardware and software platform) and **Swagtron** (Swaglight hardware and companion app `com.lemaker.swaglight`) for creating the original hardware this app interoperates with.
+- *Swagtron*, *Swaglight*, *LeMaker*, and *Balight* are trademarks of their respective owners and are used here solely for factual compatibility identification. SpokeCanvas is not affiliated with, endorsed by, or supported by Swagtron or LeMaker.
+- All source code, procedural presets, and documentation in this repository are original works licensed under [GPL-3.0](LICENSE). No proprietary APKs, firmware, source code, images, or audio from the original app are included or redistributed.
+
 ## License
 
 GNU General Public License v3.0 — see [LICENSE](LICENSE).
