@@ -15,6 +15,7 @@ An independent, open-source, offline-first Android app rebuilt from the ground u
 - [`GEMINI.md`](GEMINI.md) — Project engineering rules (enforced TDD, architecture boundaries, BLE concurrency, clean-room hygiene, and privacy invariants).
 - [`docs/security-audit.md`](docs/security-audit.md) — Static security & privacy audit of the discontinued vendor APK (`com.lemaker.swaglight` v5.2.0).
 - [`docs/feature-migration.md`](docs/feature-migration.md) — Complete feature inventory from the legacy app and tiered redesign roadmap.
+- [`docs/feature-decisions.md`](docs/feature-decisions.md) — Numbered #1–#36 feature decision checklist to finalize keep/defer/drop scope.
 - [`docs/protocol.md`](docs/protocol.md) — Reverse-engineered Swaglight Quad BLE GATT protocol, golden byte vectors, polar LED pixel encoder spec, and exhaustive offline/no-location impact matrix.
 - [`scripts/`](scripts/) — Pure-Python (stdlib-only) static analysis tools for inspecting a locally supplied reference APK:
   - [`scripts/analyze_apk.py`](scripts/analyze_apk.py) — Verifies APK Signing Block (v2/v3) and decodes binary `AndroidManifest.xml`.
