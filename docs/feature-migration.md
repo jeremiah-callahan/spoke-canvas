@@ -122,6 +122,19 @@ Do **not** migrate any of the following:
 - **Reliable BLE State Machine:** Proper GATT operation queue, MTU negotiation, disconnect/auto-reconnect handling, and clear transfer progress/cancel controls (fixing the flaky `Thread.sleep` loops in the original `BluetoothLeService`).
 - **Night-Mode / Glove-Friendly UI:** High-contrast dark theme with large tap targets for adjusting lights outdoors at night.
 
+### 5A. `:imaging` Polar Encoder / Decoder Enhancements *(After Validating Baseline Functionality)*
+
+Keep the Phase 1 wire bit-packing layer (`PolarFrame ↔ ByteArray(14400)`) 100% faithful to the Quad firmware first. Once live upload & spinning-wheel rendering are validated on physical hardware, implement these quality, preview, and performance upgrades inside `:imaging`:
+
+| ID | Enhancement | Improvement Over Legacy `Balight.encodeImagePattern` |
+|---|---|---|
+| **I-01** | **Exact Polar Decoder + Live POV Simulator** | Implement the inverse decoder (`ByteArray(14400) → PolarFrame[100][47]`) for bit-exact round-trip TDD (`decode(encode(frame)) == frame`) and a live Compose spinning-wheel preview rendered directly from the encoded bytes (with hub cutout and orientation). |
+| **I-02** | **Full-Res Polar-Wedge Supersampling** | Sample directly from the full-resolution source image across each `(Δθ, Δr)` LED wedge instead of pre-shrinking to `132×132` with 4-pixel sampling — dramatically sharper text, logos, and outer-rim diagonals. |
+| **I-03** | **Gamma Correction & Black-Floor Cutoff** | Add sRGB → linear LED PWM gamma correction (`γ ≈ 2.2`) plus a black-floor threshold (snapping near-black pixels to `0` so LEDs turn completely off) for richer colors, crisper floating POV art, and better battery life (keeping `0.30` as the safe default brightness cap). |
+| **I-04** | **Alpha / Transparency & Circular Hub Framing** | Treat transparent PNG/GIF pixels (`alpha == 0`) as LED-off (`0,0,0`) with black premultiplication, plus pan/zoom framing inside a circular wheel mask showing the `19`-unit inner hub dead-zone. |
+| **I-05** | **Polar-Native Procedural Presets** | Evaluate procedural presets directly in `(spoke, led, frame)` polar coordinates (zero square-to-polar rasterization blur) for razor-sharp rings, spirals, pinwheels, and safety strobes. |
+| **I-06** | **Precomputed LUT & Flat Bit-Packing** | Precompute the `(100 × 47)` polar sampling lookup table once per geometry and pack directly into a flat `ByteArray(14400)` with zero inner-loop trig/allocations (< 1 ms per frame for fast GIF encoding and live preview). |
+
 ---
 
 ## 6. Recommended Build Phases
@@ -130,11 +143,13 @@ Do **not** migrate any of the following:
    - [x] Enumerated all services/features impacted by omitting `android.permission.INTERNET` and `ACCESS_*_LOCATION` (0 core Quad features impacted; `mainVersion == 1` skips `CMD 0x13` / `api.balight.com` entirely).
    - [x] Extracted exact Swaglight Quad (`S`) byte layouts, GATT UUIDs (`0xFF00`/`0xFF01`/`0xFF02`), framing (`6868 ... 16`), checksums, conditional AES-128-ECB layer, commands (`0x01`–`0x13`), 3-color pairing name-filter logic, golden byte vectors, and 4-blade polar pixel encoder (`14,400` bytes) into [`docs/protocol.md`](protocol.md).
    - [ ] Verify the 4-item physical Quad checklist (`neverForLocation` scan visibility, firmware `mainVersion`/`minVersion`, `CMD 0x03` checksum quirk, and 1 test pattern upload).
-2. **Phase 1 — Minimal Working Controller (MVP)**
-   - Features: `C-01`, `C-03`, `C-04`, `C-05`, `C-06`, `C-08`, `C-10`, `M-01` (pure-Kotlin procedural presets in `:imaging`), `M-02`.
-   - Connect to light, show battery/device info, toggle sleep/brightness, generate a procedural preset or pick a local image/GIF, encode & upload, and play.
-3. **Phase 2 — Full Device & Library Management**
+2. **Phase 1 — Minimal Working Controller (MVP & Hardware Validation)**
+   - Features: `C-01`, `C-03`, `C-04`, `C-05` (baseline firmware-faithful polar encoder), `C-06`, `C-08`, `C-10`, `M-01` (baseline pure-Kotlin procedural presets in `:imaging`), `M-02`.
+   - Connect to light, show battery/device info, toggle sleep/brightness, generate a procedural preset or pick a local image/GIF, encode & upload, and validate end-to-end display on the physical Quad.
+3. **Phase 1.5 — `:imaging` Polar Pipeline Improvements *(Post-Validation)***
+   - Features: `I-01`–`I-06` (exact polar decoder + live POV simulator, polar-wedge supersampling, gamma + black-floor cutoff, alpha/hub framing, polar-native procedural presets, precomputed LUT).
+4. **Phase 2 — Full Device & Library Management**
    - Features: `C-02` (if hardware needs it), `C-07`, `C-09`, `C-11`, `C-12` (native Android alarm audio via `RingtoneManager.TYPE_ALARM` / `ToneGenerator` instead of `balight_alert.mp3`), `C-13`, `M-03`, `M-04`.
    - On-device flash manager, playlists/albums, slideshow intervals, reverse display, lock/alarm, rename, and GIF merger.
-4. **Phase 3 — Creative & Riding Extras**
+5. **Phase 3 — Creative & Riding Extras**
    - Features: `M-05` (circular wheel DIY editor + live POV preview), `R-01`–`R-03` (battery & speed/riding dashboard).
