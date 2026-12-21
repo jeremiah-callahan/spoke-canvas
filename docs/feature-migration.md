@@ -1,0 +1,133 @@
+# SpokeCanvas — Complete Feature Migration List
+
+This document inventories every feature present in the original `com.lemaker.swaglight` (v5.2.0) APK (derived from `classes.dex`, `AndroidManifest.xml`, `resources.arsc`, and `assets/`) and classifies each for a clean-sheet redesign.
+
+---
+
+## 0. Hardware Models in the Original App
+
+The original app duplicated its main UI across **three hardware models** (selected via `BalightModeActivity` / `SettingBalightModeActivity`):
+
+| Model Name (UI) | Internal Code | Transport / Protocol | Capabilities |
+|---|---|---|---|
+| **Swaglight Quad** | `S` (`BALIGHT_MODE_H_VERSION` / "Super") | BLE (`ffe0`/`ff00`) and/or Classic SPP (`0x1101`) | Full command set (`0x01`–`0x13`), multi-image/GIF storage, battery, speed/Hall sensor, sleep/wake, anti-theft lock & alarm, reverse display, brightness, play interval |
+| **Swaglight Duo** | `M` (`BALIGHT_MODE_M_VERSION`) | BLE / Standard command set | Images/GIFs, brightness, play interval, sleep/wake, reverse display, on-device photo management, battery/riding stats (no map screen) |
+| **Swaglight Ranger** | `L` (`BALIGHT_MODE_L_VERSION` / "Low") | BLE "Low Mode" (`E2`–`E5` opcodes) | Simpler polar/RGB pixel streaming (`parseLowModeImageData`, `assets/L/balight_data.properties`), brightness/play-gap/rename, no anti-theft lock or battery telemetry |
+
+> **Primary target locked in:** **Swaglight Quad** (`S` / Super mode, BLE GATT). Protocol abstractions will stay clean so Duo (`M`) / Ranger (`L`) support can be added later without duplicating UI screens.
+
+---
+
+## 1. Tier 1 — Core Hardware & Control Features (Must-Have MVP)
+
+Every feature required to pair, control, and push visuals to the lights completely offline.
+
+| ID | Feature | Original Implementation | Redesign Plan & Notes |
+|---|---|---|---|
+| **C-01** | **BLE / Bluetooth Discovery & Pairing** | `BindGuideActivity`, `BleDeviceListActivity`, `DeviceListActivity` | Scan for Swaglight/Balight devices (MAC prefix `00:15:83` or name `Balight`/`Swaglight`, GATT services `0000ffe0`/`0000ff00`/`0000fff0`, or Classic SPP `00001101`). Support Android 12+ `BLUETOOTH_SCAN` / `BLUETOOTH_CONNECT` (`neverForLocation`) so GPS isn't required. |
+| **C-02** | **3-Color Pairing Verification Flow** | `BindGuideActivity` (`BalightLedView`, `CirclePaint`) | Original flow: hold power button 5s → light shows 3 color segments (red/green/blue/black) → user taps matching ring colors in app to identify & bind that unit. Verify whether your hardware requires this match or if direct BLE scan+connect works. |
+| **C-03** | **Front & Rear Wheel Device Slots** | `DeviceListActivity`, `BalightActivity` (`leftBicycleBtn` / `rightBicycleBtn`), SQLite `device` table | Manage multiple paired lights assigned to **Front Wheel** and **Back Wheel** slots; quick-switch active wheel connection and show online/offline status. |
+| **C-04** | **Device Handshake & Info Query** | `BluetoothServiceImp` (`CMD 0x01` Init, `CMD 0x02` GetDeviceInfo) | Query hardware capabilities (`mainVersion`, `minVersion`, `maxPdu`, `firstLEDOffSetCenter`, `ledNumPerLightBar`, `regCovNum`, `maxFrameCount`, `devContainerCapacity`), battery level, sleep/lock status, and list of stored image IDs. **Skip `CMD 0x13` + online `api.balight.com/ClipInfo/isClipInfoExit.do` DRM check!** |
+| **C-05** | **Image & GIF Polar Encoding Pipeline** | `BalightObject` (`decodeAlbumPhotos`, `parseLowModeImageData`, `alterLowerPictureBrightNess`), `BitmapEncode` | Convert PNG/JPG/BMP/GIF frames into the radial/polar LED spoke bitmap format expected by the wheel light (`6868 ... 16` framed packets, chunked to `maxPdu` / BLE MTU). |
+| **C-06** | **Upload & Play Media on Light** | `BalightObject` (`openStream`, `postNextStream`, `rePostStream`, `closeStream`, `playRes`), `Utils.buildRequestSendRes`/`buildOpenRes`/`buildTransRes*`/`buildCloseRes`/`buildPlayRes` | Reliable chunked transfer with progress indicator, automatic packet retry/timeout recovery, and instant "Play" command (single image, GIF, or playlist in custom/random order). |
+| **C-07** | **On-Device Image Manager** | `DevPhotoMngActivity` (`CMD 0x0A` DelRes, `CMD 0x08` PlayRes) | View images currently stored on the light's flash memory, check remaining capacity, play stored items without re-uploading, delete individual items, or clear all device storage ("Recycle Photos"). |
+| **C-08** | **Brightness Control** | `BrightnessSettingActivity`, `PlayGapBriNesActivity` | Adjust LED brightness percentage (including Sun Light / Night Light presets). Note: for Low Mode (`L`), brightness is applied when encoding pixel data (`alterLowerPictureBrightNess`). |
+| **C-09** | **Picture Interval / Play Gap & GIF Speed** | `PlayGapSettingActivity`, `PlayGapBriNesActivity` | Configure slideshow interval (seconds/milliseconds) and GIF frame rate, plus playback order (**Custom order** vs **Random play**). |
+| **C-10** | **Sleep / Wake Control** | `SleepSettingActivity`, `RidingActivity` (`CMD 0x0B` Dormant, `CMD 0x0C` Wakeup, `CMD 0x11` ConfigSleepMode) | Put light into standby/sleep, wake it up, and configure auto-sleep timeout interval. |
+| **C-11** | **Reverse / Mirror Display** | `ReverseSettingActivity` | Flip/mirror displayed images depending on which side of the wheel the light bar is mounted on. |
+| **C-12** | **Anti-Theft Lock & Movement Alert** *(Quad/S)* | `HomeActivity` (`CMD 0x06` Lock, `CMD 0x07` Unlock, `CMD 0x0F` Alert, `balight_alert.mp3`) | Lock/unlock the light; play phone alert dialog + sound if the wheel light sends a movement/theft alert (`CMD 0x0F`). |
+| **C-13** | **Rename & Unpair Device** | `ChgDevNameActivity` (`CMD 0x0D` / `E5` ChangeDevName) | Change the Bluetooth advertised nickname (max 25 chars) or unpair/forget a light. |
+
+### Bluetooth Protocol Command Reference (Extracted from `Utils.java` & `BluetoothServiceImp.java`)
+
+All frames use header `0x68 0x68`, checksum, and trailer `0x16` (`Utils.makeFrame`).
+
+| Opcode (Hex) | Command Method (`Utils`) | Direction / Purpose |
+|---|---|---|
+| `01` | `buildInitDevice` / `parseInitDevice` | Initialize session & negotiate firmware/protocol version |
+| `02` | `buildGetDeviceInfo` / `parseGetDeviceInfo` | Read LED geometry, flash capacity, battery, lock/sleep state, stored IDs |
+| `03` / `E3` | `buildTransRes*` / `buildTransRes*Low` | Transfer image/GIF data chunks (Standard vs Low mode) |
+| `04` / `E2` | `buildOpenRes` / `buildOpenResLow` | Open resource stream before uploading an image/GIF |
+| `05` / `E4` | `buildCloseRes` / `buildCloseResLow` | Close resource stream after final chunk |
+| `06` | `buildLock` / `parseLock` | Enable anti-theft lock |
+| `07` | `buildUnLock` / `parseUnLock` | Disable anti-theft lock |
+| `08` | `buildRequestSendRes` / `parseRequestSendRes` | Request / check which image IDs already exist on device before sending |
+| `09` | `buildPlayRes` / `parsePlayRes` | Play specific image/album IDs (order/random, play gap) |
+| `0A` | `buildDelRes` / `parseDelRes` | Delete one or all stored image IDs from device |
+| `0B` | `buildDormaintDev` / `parseDormaintDev` | Put device into sleep/dormant mode |
+| `0C` | `buildWakeupDev` / `parseWakeupDev` | Wake device from sleep |
+| `0D` / `E5` | `buildChangeDevName` / `buildChangeDevNameLow` | Rename device (Standard vs Low mode) |
+| `0F` | `CMD_DEVICE_ALERT` (`HomeActivity`) | Device → Phone anti-theft alarm notification |
+| `10` | `parseDeviceSpeedInfo` | Device → Phone Hall-effect wheel speed telemetry |
+| `11` | `buildConfigSleepMode` / `parseConfigSleepMode` | Configure auto-sleep timeout |
+| `13` | `buildGetClipId` / `parseGetClipId` | Read hardware clip ID *(used by legacy online DRM check — likely unnecessary)* |
+
+---
+
+## 2. Tier 2 — Local Media & Creative Features (Nice-to-Have)
+
+Features that enrich creating and organizing graphics for the wheel lights.
+
+| ID | Feature | Original Implementation | Redesign Plan & Notes |
+|---|---|---|---|
+| **M-01** | **Built-in Theme Presets** | `assets/balight_theme_*.png`, `default_*.gif`, `assets/M/*`, `assets/L/*`, `BalightDefaultPhoto.c` | Ship a clean bundled pack of starter animations & wheel patterns (can reuse/adapt or create crisp new SVG/PNG/GIF wheel graphics). |
+| **M-02** | **Import Local Images & GIFs** | `HomeActivity` / `BalightActivity` (`ACTION_PICK` / `GET_CONTENT`, 1 MB GIF check) | Replace brittle legacy file-path cursor code with the modern Android **Photo Picker** / `ACTION_OPEN_DOCUMENT`, supporting PNG, JPG, WebP, and animated GIFs with automatic resizing. |
+| **M-03** | **Local Albums / Playlists** | `AlbumListActivity`, `AlbumSelectActivity`, SQLite `albumRecord` & `albumItemRecord` (max 8 photos/album) | Group favorite images/GIFs into named playlists (e.g., "Night Commute", "Group Ride") for one-tap upload to a wheel. |
+| **M-04** | **Multi-Photo to GIF Merger** | `BalightActivity` (`mergeBtnLayout`), `GifMaker`, `AnimatedGifMaker`, `LZWEncoder`, `NeuQuant` | Select multiple still images and combine them into an animated GIF with configurable frame delay. |
+| **M-05** | **DIY Paint & Text Editor** | `PainToolsActivity`, `paintpad/*` (Plain/Blur/Emboss/Text pens, Eraser, Shapes: Line/Curve/Circle/Oval/Rect/Square/Heart/Star, Undo/Redo, Hue/Sat/Lum sliders, Mirror, Color Picker) | Rebuild as a streamlined **circular wheel-canvas editor** (so you draw directly inside a wheel-shaped mask with center hub cutout!), supporting brush, basic shapes, curved/radial text, mirror symmetry, and undo/redo. |
+| **M-06** | **Camera Capture & Crop** | `CameraActivity`, `HomeActivity.cropPhoto` | Replace custom deprecated `android.hardware.Camera` activity with a simple system camera intent + circular crop tool (or drop if Photo Picker suffices). |
+
+---
+
+## 3. Tier 3 — Riding Computer & Telemetry Features (Optional)
+
+Features from the original "Riding" tab (`RidingActivity`, `RidingMActivity`, `RidingLActivity`, `GPSService`, `GPSMNG`, `SpeedMng`).
+
+| ID | Feature | Original Implementation | Redesign Plan & Notes |
+|---|---|---|---|
+| **R-01** | **Battery Level Display** | `RidingActivity` / `RidingMActivity` (`showBetteryViewLevel`, from `CMD 0x02`) | Show battery percentage right on the main device card/header instead of burying it in a separate Riding tab. |
+| **R-02** | **Speedometer (Wheel Sensor / GPS)** | `Riding*Activity`, `GPSService` (`LocationManager`), `Utils.parseDeviceSpeedInfo` (`CMD 0x10`) | Display current speed, max speed, distance, and elapsed ride time. Prefer wheel Hall-sensor speed (`CMD 0x10`) when available so GPS permission stays completely optional. |
+| **R-03** | **Local Ride History** | SQLite `runData`, `runSpeed`, `gps` tables (`BlueLockProvider`) | Optional lightweight ride log (start/end time, distance, max speed). |
+| **R-04** | **Ride Route Map** | `RidingActivityMapFragment` (AMap Chinese maps) | **Drop AMap.** Either omit maps completely (most riders use Strava/Komoot/Google Maps) or, if wanted later, use **MapLibre / OpenStreetMap** with zero telemetry. |
+
+---
+
+## 4. Tier 4 — Legacy / Dead Features to DROP
+
+Do **not** migrate any of the following:
+
+- **Online Clip Verification DRM (`BluetoothServiceImp.VerifyClipInfo` → `api.balight.com/ClipInfo/isClipInfoExit.do`)** — Dead server; actively breaks pairing of fresh devices if kept.
+- **User Accounts & Auth (`LoginActivity`, `RegisterActivity`, `ForgetPasswordActivity`, `UserProfileActivity`)** — Dead `api.balight.com` backend; zero reason for an account to control local bike lights.
+- **Cloud Photo Gallery (`CloundPhotoActivity`, `CloundPhotoAdapter`, `com.xckevin.download`)** — Dead `api.balight.com` gallery server.
+- **Feedback Form (`FeedbackActivity`) & Remote Help/Terms WebViews (`HelpActivity`, `AgreementActivity` → `47.88.29.124`)** — Dead endpoints; replace with a concise built-in offline Help/Quick-Start modal if desired.
+- **Social Sharing & OAuth (`cn.sharesdk.*`, `com.mob.*`, `ShareSDK.xml`, `WXEntryActivity`)** — Invasive telemetry SDK; use standard Android `Intent.ACTION_SEND` if sharing is ever needed.
+- **AMap / AutoNavi SDK (`com.amap.*`, `com.loc.*`, `APSService`)** — Heavy Chinese mapping SDK with dynamic DEX loading and telemetry.
+- **In-App APK Self-Updater (`HomeActivity.checkUpdateNew` / `UpdateApk.xml` & dead `com.umeng.update.*` manifest entries)** — Security risk and obsolete.
+- **Unused `SYSTEM_ALERT_WINDOW`, `GET_TASKS`, `MOUNT_UNMOUNT_FILESYSTEMS` permissions & Android 4.x/KitKat workarounds.**
+- **Duplicated Model Activities (`Balight/M/L`, `Riding/M/L`, `Settings/S/M/L`)** — Replace with one data-driven UI that adapts cleanly to the connected device's capability flags.
+
+---
+
+## 5. High-Value Modernization Upgrades (Beyond the Original App)
+
+- **Live Spinning-Wheel POV Preview:** Simulate how an image/GIF will actually look on a spinning bicycle wheel (with inner hub dead-zone and actual LED count) *before* spending seconds uploading it over BLE.
+- **100% Offline-First, Zero-Network Permission:** Declare **no `INTERNET` permission at all** in the redesigned app — guaranteeing privacy by construction.
+- **Reliable BLE State Machine:** Proper GATT operation queue, MTU negotiation, disconnect/auto-reconnect handling, and clear transfer progress/cancel controls (fixing the flaky `Thread.sleep` loops in the original `BluetoothLeService`).
+- **Night-Mode / Glove-Friendly UI:** High-contrast dark theme with large tap targets for adjusting lights outdoors at night.
+
+---
+
+## 6. Recommended Build Phases
+
+1. **Phase 0 — Hardware & Protocol Verification (Decompile & Probe)**
+   - Confirm your exact Swaglight model (Quad / Duo / Ranger).
+   - Decompile `Utils.java`, `BalightObject.java`, `BitmapEncode.java`, `BluetoothLeService.java`, and `BindGuideActivity.java` (e.g., via `jadx`) to extract exact byte layouts, checksum algorithm, and polar pixel mapping.
+   - Test handshake (`0x01` → `0x02`) directly against your physical light (e.g., via a quick Python `bleak` script on Windows before writing mobile UI!).
+2. **Phase 1 — Minimal Working Controller (MVP)**
+   - Features: `C-01`, `C-03`, `C-04`, `C-05`, `C-06`, `C-08`, `C-10`, `M-01`, `M-02`.
+   - Connect to light, show battery/device info, toggle sleep/brightness, pick a preset or local image/GIF, encode & upload, and play.
+3. **Phase 2 — Full Device & Library Management**
+   - Features: `C-02` (if hardware needs it), `C-07`, `C-09`, `C-11`, `C-12`, `C-13`, `M-03`, `M-04`.
+   - On-device flash manager, playlists/albums, slideshow intervals, reverse display, lock/alarm, rename, and GIF merger.
+4. **Phase 3 — Creative & Riding Extras**
+   - Features: `M-05` (circular wheel DIY editor + live POV preview), `R-01`–`R-03` (battery & speed/riding dashboard).

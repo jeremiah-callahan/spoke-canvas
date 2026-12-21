@@ -1,0 +1,50 @@
+# --- Vendor Binaries, Reverse-Engineering Artifacts & Generated Analysis ---
+# Never commit proprietary APKs, unpacked assets, decompiled vendor source,
+# or generated dumps containing vendor strings/keys.
+apk/
+unpacked/
+analysis/
+decompiled/
+jadx-out/
+*.apk
+*.apks
+*.xapk
+*.aab
+*.dex
+*.odex
+*.vdex
+*.arsc
+
+# --- Android / Gradle / Kotlin ---
+*.iml
+.gradle/
+.kotlin/
+build/
+*/build/
+local.properties
+.idea/
+.navigation/
+captures/
+.externalNativeBuild/
+.cxx/
+*.jks
+*.keystore
+keystore.properties
+output-metadata.json
+
+# --- Python (local analysis & BLE prototype scripts) ---
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+
+# --- OS / Editor ---
+.DS_Store
+Thumbs.db
+desktop.ini
+*.swp
+*.swo
+*~

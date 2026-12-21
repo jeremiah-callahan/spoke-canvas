@@ -1,0 +1,46 @@
+---
+description: Engineering rules, TDD requirements, architecture boundaries, clean-room repo hygiene, and privacy invariants for SpokeCanvas.
+---
+
+# SpokeCanvas — Project Rules
+
+## 1. Scope & Target Platform
+- **Project:** **SpokeCanvas** — an independent, open-source (GPL-3.0) native Android app to control Balight / Swaglight programmable bike wheel lights on modern Android phones.
+- **Primary hardware target:** **Swaglight Quad** (`S` / Super mode, BLE GATT). Keep protocol abstractions clean so Duo (`M`) / Ranger (`L`) support can be added later if desired, without duplicating UI screens.
+- **App platform:** Native Android (**Kotlin + Jetpack Compose**), offline-first.
+- **Clean-room & repo hygiene:** Treat local `apk/`, `unpacked/`, and `analysis/` directories as **read-only, gitignored** reference material. Never commit vendor APKs, decompiled source, proprietary images/GIFs/audio, or vendor API keys.
+
+## 2. Mandatory Test-Driven Development (Red → Green → Refactor)
+1. **Test first, always:** For every protocol command, frame parser, polar pixel encoder, GIF processor, BLE transfer state machine, repository, and ViewModel behavior, write a failing unit test *before* writing or modifying production code.
+2. **Verify failure first (Red):** Run the test to confirm it fails for the expected reason before implementing the fix or feature.
+3. **Minimal implementation (Green):** Write the cleanest production code that makes the test pass, then refactor while keeping all tests green.
+4. **Bug fixes require regression tests:** Every bug fix must start with a failing test that reproduces the bug.
+5. **Completion gate:** No task or milestone is complete until the full unit test suite (`./gradlew testDebugUnitTest`) and lint/static checks pass with **zero skipped, ignored, or commented-out tests**.
+
+## 3. Hardware-Isolated Clean Architecture
+- **Pure JVM core modules (`:protocol`, `:imaging`, `:core`):**
+  - Must have **zero `android.*` imports** so ~90% of app logic runs fast on the JVM without a phone or emulator.
+  - Own frame encoding/decoding, checksums, command/response models, polar LED pixel mapping, GIF frame extraction, and the chunked transfer / retry / timeout state machine.
+- **Thin Android shell (`:ble`, `:app`):**
+  - Hide Android `BluetoothGatt` / `BluetoothLeScanner` behind a `BleTransport` interface.
+  - Provide a deterministic **`FakeSwaglightPeripheral`** test double in tests to cover connect, handshake, chunked image upload, packet loss/retry, timeout, mid-transfer disconnect, and anti-theft alert (`CMD 0x0F`) flows end-to-end.
+- **UI architecture:** Single unified Jetpack Compose UI driven by immutable state (`StateFlow`) and hardware capability flags — never duplicate screens per hardware variant.
+
+## 4. Protocol Fidelity & Golden-Vector Testing
+- **Never guess wire bytes:** Every opcode (`0x01`–`0x13`), header/trailer (`6868 ... 16`), checksum, byte order, and polar pixel mapping must cite its verified source in `docs/protocol.md` (derived from reverse-engineering and validated against physical hardware).
+- **Golden byte-vector tests:** Every command builder, response parser, and polar image encoder must have deterministic golden-vector unit tests matching the verified wire format.
+- **Skip defunct DRM:** Do **not** implement the legacy online clip check (`api.balight.com/ClipInfo/isClipInfoExit.do`); proceed directly from Init (`0x01`) to GetDeviceInfo (`0x02`) unless hardware testing proves `0x13` is locally required.
+
+## 5. BLE Concurrency & Hardware Safety
+- **Serialized GATT queue:** All GATT characteristic writes, reads, and descriptor updates must run through a single serialized coroutine queue. Never issue overlapping BLE operations.
+- **No `Thread.sleep`:** Use Kotlin coroutines (`Flow`, `Channel`, `Mutex`, `withTimeout`) instead of blocking sleeps or polling loops.
+- **Explicit timeouts & cancellation:** Every BLE operation and image transfer must support structured cancellation, bounded retries, explicit timeouts, and clean resource disposal on disconnect.
+
+## 6. Zero-Network Privacy & Minimal Permissions Invariant
+- **No `INTERNET` permission:** The app must **never** declare `android.permission.INTERNET` (or any network/cleartext permissions). Enforce this with an automated manifest test.
+- **No third-party trackers or dead backends:** Zero analytics, crash-reporting, ad, social-sharing, or proprietary map SDKs (no MobTech/ShareSDK, AMap, Umeng, or cloud accounts).
+- **Minimal runtime permissions:** Use Android 12+ `BLUETOOTH_SCAN` (`android:usesPermissionFlags="neverForLocation"`) and `BLUETOOTH_CONNECT`. Keep Camera and Location permissions strictly absent or optional.
+
+## 7. Incremental Delivery & Documentation Hygiene
+- Work in **small vertical slices** (one working, tested capability at a time — e.g., Handshake + Device Info → Brightness/Sleep → Single Image Upload → GIF/Albums → On-Device Manager → DIY Editor).
+- Keep `README.md`, `docs/protocol.md`, and `docs/feature-migration.md` updated whenever a milestone or protocol discovery lands.
