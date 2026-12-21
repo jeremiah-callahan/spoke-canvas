@@ -1,0 +1,145 @@
+package io.github.jeremiahcallahan.spokecanvas
+
+import io.github.jeremiahcallahan.spokecanvas.core.BleServiceUuids
+import io.github.jeremiahcallahan.spokecanvas.core.FakeSwaglightPeripheral
+import io.github.jeremiahcallahan.spokecanvas.core.InMemoryWheelSlotStore
+import io.github.jeremiahcallahan.spokecanvas.core.ScannedDevice
+import io.github.jeremiahcallahan.spokecanvas.core.WheelSlot
+import io.github.jeremiahcallahan.spokecanvas.imaging.DecodedMedia
+import io.github.jeremiahcallahan.spokecanvas.imaging.RgbaImage
+import io.github.jeremiahcallahan.spokecanvas.imaging.TimedFrame
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class SpokeCanvasViewModelTest {
+
+    @Test
+    fun `scan discovers unfiltered BLE devices and ranks likely lights first`() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val peripheral = FakeSwaglightPeripheral(
+            advertisedDevices = listOf(
+                ScannedDevice("AA:BB:CC:00:00:01", "Speaker", rssi = -45),
+                ScannedDevice("AA:BB:CC:00:00:02", null, rssi = -50),
+                ScannedDevice("00:15:83:11:22:33", "Swaglight123", rssi = -70, setOf(BleServiceUuids.PRIMARY_SERVICE)),
+            ),
+        )
+        val vm = SpokeCanvasViewModel(
+            transport = peripheral,
+            slotStore = InMemoryWheelSlotStore(),
+            ioDispatcher = dispatcher,
+            mainDispatcher = dispatcher,
+        )
+
+        vm.startScan()
+        advanceUntilIdle()
+
+        // Default hides unnamed non-lights and bubbles Swaglight123 to top
+        assertEquals(listOf("00:15:83:11:22:33", "AA:BB:CC:00:00:01"), vm.uiState.value.scannedDevices.map { it.address })
+
+        vm.setShowUnnamedDevices(true)
+        assertEquals(3, vm.uiState.value.scannedDevices.size)
+        vm.onClearedForTest()
+    }
+
+    @Test
+    fun `pair and connect saves wheel slot, runs handshake, and supports sleep, preset upload, and clear flash`() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val peripheral = FakeSwaglightPeripheral(mainVersion = 1, minVersion = 2, batteryMv = 7700)
+        val store = InMemoryWheelSlotStore()
+        val vm = SpokeCanvasViewModel(
+            transport = peripheral,
+            slotStore = store,
+            ioDispatcher = dispatcher,
+            mainDispatcher = dispatcher,
+        )
+
+        val light = ScannedDevice("00:15:83:AA:BB:CC", "Swaglight123", -55, setOf(BleServiceUuids.PRIMARY_SERVICE))
+        vm.pairAndConnect(light)
+        advanceUntilIdle()
+
+        val connected = vm.uiState.value
+        assertTrue(connected.isConnected)
+        assertEquals("Swaglight Quad", connected.modelLabel)
+        assertEquals(7700, connected.batteryMv)
+        assertEquals("00:15:83:AA:BB:CC", store.loadAll()[WheelSlot.FRONT]?.address)
+
+        // Toggle sleep
+        vm.toggleSleep()
+        advanceUntilIdle()
+        assertTrue(vm.uiState.value.isSleeping)
+
+        // Wake back up
+        vm.toggleSleep()
+        advanceUntilIdle()
+        assertFalse(vm.uiState.value.isSleeping)
+
+        // Adjust brightness
+        vm.setBrightness(65)
+        assertEquals(65, vm.uiState.value.brightnessPercent)
+
+        // Upload built-in procedural preset
+        vm.uploadPreset("rgb_quadrant")
+        advanceUntilIdle()
+        assertFalse(vm.uiState.value.isUploading)
+        assertEquals(1, vm.uiState.value.storedResourceIds.size)
+        assertNull(vm.uiState.value.errorMessage)
+
+        // Clear all flash storage (CMD 0x0A)
+        vm.clearAllLightStorage()
+        advanceUntilIdle()
+        assertTrue(vm.uiState.value.storedResourceIds.isEmpty())
+
+        // Forget light removes wheel slot & disconnects
+        vm.forgetActiveSlot()
+        advanceUntilIdle()
+        assertFalse(vm.uiState.value.isConnected)
+        assertNull(store.loadAll()[WheelSlot.FRONT])
+        vm.onClearedForTest()
+    }
+
+    @Test
+    fun `upload imported animated media succeeds and FlashFull surfaces actionable error`() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val peripheral = FakeSwaglightPeripheral(simulateFlashFull = true)
+        val vm = SpokeCanvasViewModel(
+            transport = peripheral,
+            slotStore = InMemoryWheelSlotStore(),
+            ioDispatcher = dispatcher,
+            mainDispatcher = dispatcher,
+        )
+
+        vm.pairAndConnect(ScannedDevice("00:15:83:00:00:01", "Swaglight321", -60))
+        advanceUntilIdle()
+
+        val media = DecodedMedia(
+            frames = listOf(
+                TimedFrame(RgbaImage.solid(64, 64, 0xFFFF0000.toInt()), delayMs = 120),
+                TimedFrame(RgbaImage.solid(64, 64, 0xFF00FF00.toInt()), delayMs = 120),
+            ),
+            isAnimated = true,
+        )
+        vm.uploadImportedMedia("Test Animation", media)
+        advanceUntilIdle()
+        assertNotNull(vm.uiState.value.errorMessage)
+        assertTrue(vm.uiState.value.showFlashFullHint)
+
+        // Clear flash -> re-upload succeeds
+        vm.clearAllLightStorage()
+        advanceUntilIdle()
+        vm.uploadImportedMedia("Test Animation", media)
+        advanceUntilIdle()
+        assertNull(vm.uiState.value.errorMessage)
+        assertFalse(vm.uiState.value.showFlashFullHint)
+        assertEquals(1, vm.uiState.value.storedResourceIds.size)
+        vm.onClearedForTest()
+    }
+}

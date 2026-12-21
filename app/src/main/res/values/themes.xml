@@ -1,0 +1,3 @@
+<resources>
+    <style name="Theme.SpokeCanvas" parent="android:Theme.Material.NoActionBar" />
+</resources>

@@ -12,6 +12,11 @@ An independent, open-source, offline-first Android app rebuilt from the ground u
 
 ## Repository Layout
 
+- **`protocol/`** — Pure JVM module (zero `android.*` imports): `6868…16` frame codec, BLE reassembler, conditional AES-128-ECB cipher, Swaglight Quad command builders (`0x01`–`0x12`), response parsers, and 15 golden byte-vector unit tests.
+- **`imaging/`** — Pure JVM module (zero `android.*` imports): Swaglight Quad 4-blade polar LED encoder (`14,400` B/frame), pure-Kotlin GIF87a/89a decoder, and 6 clean-room procedural starter wheel presets.
+- **`core/`** — Pure JVM module (zero `android.*` imports): `BleTransport` hardware seam, unfiltered BLE scan ranker, coroutine-serialized `SwaglightSession` state machine (chunked upload, deduplication, retry, timeout, cancel, clear/delete flash), and `FakeSwaglightPeripheral`.
+- **`ble/`** — Thin Android 12+ (`minSdk = 31`) BLE GATT transport (`AndroidBleTransport`) with serialized coroutine queue and fail-fast `0xFF00`/`0xFFE0` service validation.
+- **`app/`** — Jetpack Compose Android app (`io.github.jeremiahcallahan.spokecanvas`, `minSdk = 31`, `compileSdk = 37.2`, `targetSdk = 37`) with automated manifest security tests enforcing zero `INTERNET` and zero `ACCESS_*_LOCATION` permissions.
 - [`GEMINI.md`](GEMINI.md) — Project engineering rules (enforced TDD, architecture boundaries, BLE concurrency, clean-room hygiene, and privacy invariants).
 - [`docs/security-audit.md`](docs/security-audit.md) — Static security & privacy audit of the discontinued vendor APK (`com.lemaker.swaglight` v5.2.0).
 - [`docs/feature-migration.md`](docs/feature-migration.md) — Complete feature inventory from the legacy app and tiered redesign roadmap.
@@ -31,9 +36,25 @@ An independent, open-source, offline-first Android app rebuilt from the ground u
 - [x] Full feature inventory & tiered migration plan ([`docs/feature-migration.md`](docs/feature-migration.md))
 - [x] Project setup, GPL-3.0 license, `.gitignore`, and TDD engineering rules ([`GEMINI.md`](GEMINI.md))
 - [x] **Phase 0:** Reverse-engineered exact Swaglight Quad BLE packet format, checksums, AES switch, polar pixel encoder, golden test vectors, and exhaustive offline/no-location impact matrix ([`docs/protocol.md`](docs/protocol.md)) *(live hardware verification checklist pending physical Quad test)*
-- [ ] **Phase 1 (MVP):** Android project scaffold (pure JVM `:protocol`, `:imaging`, `:core` + Android `:ble`, `:app`), connect/handshake, battery/sleep/brightness, and single image/GIF upload
-- [ ] **Phase 2:** On-device flash manager, playlists/albums, slideshow interval, reverse display, rename, anti-theft lock/alert, GIF merger
-- [ ] **Phase 3:** Circular wheel DIY canvas editor, live spinning-wheel POV preview, and optional Hall-sensor riding dashboard
+- [x] **Phase 1 (MVP):** Android project scaffold (Gradle 9.6 / AGP 9.5.3 / Kotlin 2.5.0 / Compose BOM `2026.12.00`), pure JVM `:protocol`, `:imaging`, `:core` + Android `:ble`, `:app`, unfiltered BLE scan, Front/Rear wheel slots, handshake/battery/sleep/brightness, procedural presets, Photo Picker photo/GIF import, chunked upload with retry/cancel, and MVP Clear/Delete light flash (`CMD 0x0A`)
+- [ ] **Phase 1.5 (Post-Hardware Validation):** `:imaging` polar decoder + live spinning-wheel POV simulator, polar-wedge supersampling, gamma + black-floor cutoff, and precomputed LUT
+- [ ] **Phase 2:** Calibrated storage capacity & % full indicator, full stored-item browser, playlists/albums, slideshow interval, reverse display, rename, anti-theft lock/alert (native Android alarm audio), GIF merger
+- [ ] **Phase 3:** Circular wheel DIY canvas editor and optional Hall-sensor riding speedometer
+
+## Build & Test
+
+Requires JDK 21 and Android SDK Platform `37.2` (Android 17).
+
+```powershell
+# Run all pure-JVM and Android unit tests
+./gradlew test testDebugUnitTest
+
+# Run Android Lint (warnings treated as errors)
+./gradlew lintDebug
+
+# Build the Debug APK (app/build/outputs/apk/debug/app-debug.apk)
+./gradlew :app:assembleDebug
+```
 
 ## Re-running Local APK Analysis (Optional)
 
