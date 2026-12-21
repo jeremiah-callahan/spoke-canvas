@@ -39,7 +39,7 @@ Every feature required to pair, control, and push visuals to the lights complete
 | **C-09** | **Picture Interval / Play Gap & GIF Speed** | `PlayGapSettingActivity`, `PlayGapBriNesActivity` | Configure slideshow interval (seconds/milliseconds) and GIF frame rate, plus playback order (**Custom order** vs **Random play**). |
 | **C-10** | **Sleep / Wake Control** | `SleepSettingActivity`, `RidingActivity` (`CMD 0x0B` Dormant, `CMD 0x0C` Wakeup, `CMD 0x11` ConfigSleepMode) | Put light into standby/sleep, wake it up, and configure auto-sleep timeout interval. |
 | **C-11** | **Reverse / Mirror Display** | `ReverseSettingActivity` | Flip/mirror displayed images depending on which side of the wheel the light bar is mounted on. |
-| **C-12** | **Anti-Theft Lock & Movement Alert** *(Quad/S)* | `HomeActivity` (`CMD 0x06` Lock, `CMD 0x07` Unlock, `CMD 0x0F` Alert, `balight_alert.mp3`) | Lock/unlock the light; show phone alert dialog and play **Android's native alarm audio** via `RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)` (or `ToneGenerator`) instead of bundling `balight_alert.mp3`. Zero audio files to bundle, and integrates cleanly with Android's alarm volume channel. *(Android 17 / API 37 note: arm lock via a user-started `connectedDevice` foreground service with While-In-Use capability, or trigger a high-priority alarm notification channel so background audio restrictions don't silence alerts.)* |
+| **C-12** | **Anti-Theft Lock & Movement Alert** *(Quad/S)* | `HomeActivity` (`CMD 0x06` Lock, `CMD 0x07` Unlock, `CMD 0x0F` Alert, `balight_alert.mp3`) | **Dropped.** Omit anti-theft lock/alarm and background BLE monitoring (keeps permissions and lifecycle minimal with zero foreground services or alarm audio). |
 | **C-13** | **Rename & Unpair Device** | `ChgDevNameActivity` (`CMD 0x0D` / `E5` ChangeDevName) | Change the Bluetooth advertised nickname (max 25 chars) or unpair/forget a light. |
 
 ### Bluetooth Protocol Command Reference (Extracted from `Utils.java` & `BluetoothServiceImp.java`)
@@ -116,7 +116,7 @@ Do **not** migrate any of the following:
 
 - **Clean-Room Built-in Assets (Zero Proprietary Media):**
   - Replace all original `.png` and `.gif` theme assets with **pure-Kotlin procedural preset generators** inside `:imaging`.
-  - Replace `balight_alert.mp3` with **Android's built-in alarm audio** (`RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)` or `ToneGenerator`) for anti-theft `CMD 0x0F` alerts.
+  - Anti-theft alarm (`balight_alert.mp3`) is dropped altogether — zero audio assets or background services needed.
 - **Live Spinning-Wheel POV Preview:** Simulate how an image/GIF will actually look on a spinning bicycle wheel (with inner hub dead-zone and actual LED count) *before* spending seconds uploading it over BLE.
 - **100% Offline-First, Zero-Network Permission:** Declare **no `INTERNET` permission at all** in the redesigned app — guaranteeing privacy by construction.
 - **Reliable BLE State Machine:** Proper GATT operation queue, MTU negotiation, disconnect/auto-reconnect handling, and clear transfer progress/cancel controls (fixing the flaky `Thread.sleep` loops in the original `BluetoothLeService`).
@@ -139,17 +139,24 @@ Keep the Phase 1 wire bit-packing layer (`PolarFrame ↔ ByteArray(14400)`) 100%
 
 ## 6. Recommended Build Phases
 
-1. **Phase 0 — Hardware, Protocol & Offline-Impact Verification** *(Static extraction complete — see [`docs/protocol.md`](protocol.md); live hardware checklist pending)*
+1. **Phase 0 — Hardware, Protocol & Offline-Impact Verification** *(Complete — static extraction & live Swaglight Quad `v1.2` hardware verification passed; see [`docs/protocol.md`](protocol.md))*
    - [x] Enumerated all services/features impacted by omitting `android.permission.INTERNET` and `ACCESS_*_LOCATION` (0 core Quad features impacted; `mainVersion == 1` skips `CMD 0x13` / `api.balight.com` entirely).
    - [x] Extracted exact Swaglight Quad (`S`) byte layouts, GATT UUIDs (`0xFF00`/`0xFF01`/`0xFF02`), framing (`6868 ... 16`), checksums, conditional AES-128-ECB layer, commands (`0x01`–`0x13`), 3-color pairing name-filter logic, golden byte vectors, and 4-blade polar pixel encoder (`14,400` bytes) into [`docs/protocol.md`](protocol.md).
-   - [ ] Verify the 4-item physical Quad checklist (`neverForLocation` scan visibility, firmware `mainVersion`/`minVersion`, `CMD 0x03` checksum quirk, and 1 test pattern upload).
+   - [x] Verified the 4-item physical Quad checklist live (`balight032` visible under `neverForLocation`, `Swaglight Quad · v1.2 · AES` confirmed, standard `CMD 0x03` checksum accepted, and pattern upload + LED display verified).
 2. **Phase 1 — Minimal Working Controller (MVP & Hardware Validation)**
    - Features: `C-01`, `C-03`, `C-04`, `C-05` (baseline firmware-faithful polar encoder), `C-06`, `C-07` (**MVP:** delete/clear light flash via `CMD 0x0A`), `C-08`, `C-10`, `M-01` (baseline pure-Kotlin procedural presets in `:imaging`), `M-02`.
    - Connect to light, show battery/device info, clear/delete light flash, toggle sleep/brightness, generate a procedural preset or pick a local image/GIF, encode & upload, and validate end-to-end display on the physical Quad.
 3. **Phase 1.5 — `:imaging` Polar Pipeline Improvements *(Post-Validation)***
    - Features: `I-01`–`I-06` (exact polar decoder + live POV simulator, polar-wedge supersampling, gamma + black-floor cutoff, alpha/hub framing, polar-native procedural presets, precomputed LUT).
 4. **Phase 2 — Full Device & Library Management**
-   - Features: `C-02` (if hardware needs it), `C-07` (storage capacity & % full indicator + full stored-item browser & replay), `C-09`, `C-11`, `C-12` (native Android alarm audio via `RingtoneManager.TYPE_ALARM` / `ToneGenerator` instead of `balight_alert.mp3`), `C-13`, `M-03`, `M-04`.
-   - Storage capacity / % full gauge, full on-device flash browser, playlists/albums, slideshow intervals, reverse display, lock/alarm, rename, and GIF merger.
+   - Features: `C-02` (if hardware needs it), `C-07` (storage capacity & % full indicator + full stored-item browser & replay), `C-09`, `C-11`, `C-13`, `M-03`, `M-04`.
+   - Storage capacity / % full gauge, full on-device flash browser, playlists/albums, slideshow intervals, reverse display, rename, and GIF merger.
 5. **Phase 3 — Creative & Riding Extras**
    - Features: `M-05` (circular wheel DIY editor + live POV preview), `R-01`–`R-02` (battery & live wheel Hall-sensor speedometer).
+6. **Phase 5 — Companion MCP Integrations *(Standalone Desktop / CLI Server — Android App Stays 100% Offline)***
+   - Separate companion MCP server reusing pure-JVM `:protocol` and `:imaging` modules (preserving zero `INTERNET` permission in the Android APK):
+     - Prompt-to-Wheel-Art pattern/GIF generator tools (`#37`),
+     - Interactive spinning-wheel POV simulator MCP App widget (`#38`),
+     - Direct desktop BLE light controller tools (`#39`),
+     - Coordinated Front + Rear offline theme pack composer (`#40`),
+     - Live hardware diagnostics & protocol frame inspector (`#41`).

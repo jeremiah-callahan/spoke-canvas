@@ -1,4 +1,4 @@
-# SpokeCanvas — Feature Decision List (#1–#36)
+# SpokeCanvas — Feature Decision List (#1–#41)
 
 Complete inventory of every feature discovered in the decompiled `com.lemaker.swaglight` (v5.2.0) APK, plus new SpokeCanvas upgrades. Edit the **Decision** column below to lock in what we keep, defer, or drop before starting Phase 1.
 
@@ -30,7 +30,7 @@ Complete inventory of every feature discovered in the decompiled `com.lemaker.sw
 | **11** | **Reverse / Mirror Display** | Flips image & bit-order depending on which side of the wheel the light is mounted on | Keep (Phase 2) | _TBD_ |
 | **12** | **Slideshow Interval & Order (`CMD 0x09`)** | Picture interval (sec/ms) + Custom vs Random playback order | Keep (Phase 2) | _TBD_ |
 | **13** | **GIF Playback Speed (`CMD 0x08`)** | Frame delay / speed setting for uploaded GIFs | Keep (Phase 2) | _TBD_ |
-| **14** | **Anti-Theft Lock & Movement Alarm (`CMD 0x06`/`0x07`/`0x0F`)** | Lock/unlock wheel; trigger native Android alarm audio (`RingtoneManager.TYPE_ALARM` + Android 17 `connectedDevice` foreground service / alarm notification; replaces `balight_alert.mp3`) | Keep (Phase 2) | _TBD_ |
+| **14** | **Anti-Theft Lock & Movement Alarm (`CMD 0x06`/`0x07`/`0x0F`)** | Lock/unlock wheel and phone movement alarm (required background BLE monitoring & alarm audio) | Drop | _Drop (locked)_ |
 | **15** | **Hall-Effect Sensor Fault Alert (`CMD 0x12`)** | Shows a warning if the wheel magnet sensor isn't detected | Keep (Phase 2) | _TBD_ |
 
 ---
@@ -89,3 +89,17 @@ Complete inventory of every feature discovered in the decompiled `com.lemaker.sw
 | # | Feature | Notes | Suggested Status | Decision |
 |---|---|---|---|---|
 | **36** | **`:imaging` Polar Pipeline Upgrades (`I-01`–`I-06`)** | Exact polar decoder + live spinning-wheel POV simulator, polar-wedge supersampling, gamma + black-floor cutoff, alpha/hub framing, polar-native presets, precomputed LUT | Keep (Phase 1.5 — post-validation) | _Keep (locked)_ |
+
+---
+
+## H. Phase 5 — Companion MCP Integrations *(Standalone Desktop / CLI Server)*
+
+> **Offline Android Invariant Preserved:** All MCP servers live in a **separate companion desktop/CLI module** (reusing our pure-JVM `:protocol` and `:imaging` libraries) — never inside the Android APK, so the phone app keeps **zero `INTERNET` permission** permanently.
+
+| # | Feature | Ideas & Capabilities | Suggested Status | Decision |
+|---|---|---|---|---|
+| **37** | **Prompt-to-Wheel-Art MCP Server** | Expose tools (`generate_wheel_pattern`, `encode_image_to_wheel`) so an AI agent can turn natural-language prompts (e.g., *"neon cyberpunk dragon animation for my Quad"*) into polar-native stills/GIFs encoded directly via `:imaging`. | Idea (Phase 5) | _TBD_ |
+| **38** | **Interactive POV Wheel Simulator MCP App** | MCP App UI widget that renders a live spinning-wheel POV canvas directly inside MCP clients (Antigravity, Claude Desktop, etc.) with simulated RPM, brightness, hub dead-zone, and reverse/mirror controls before uploading. | Idea (Phase 5) | _TBD_ |
+| **39** | **Direct Desktop BLE Light Controller MCP Tools** | Control a Swaglight Quad directly from a PC/laptop's Bluetooth radio via MCP (`scan_lights`, `get_device_info`, `upload_pattern`, `set_sleep`, `clear_flash`) — e.g., *"Check battery on both wheels and push the starburst pattern to Rear Wheel."* | Idea (Phase 5) | _TBD_ |
+| **40** | **Coordinated Front + Rear Theme Pack Composer** | Agent tool that designs matching Front/Rear wheel playlists (e.g., holiday rides, group rides, high-vis night commute) and exports a local offline pack (`.zip` / folder) the Android app imports via Android's document picker. | Idea (Phase 5) | _TBD_ |
+| **41** | **Hardware Diagnostics & Protocol Inspector MCP** | MCP tools to read live `CMD 0x01`/`0x02` telemetry (firmware version, battery voltage, flash slot usage, Hall sensor health), decode raw hex frames, and run automated `FakeSwaglightPeripheral` or hardware golden-vector checks. | Idea (Phase 5) | _TBD_ |

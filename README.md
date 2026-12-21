@@ -35,10 +35,10 @@ An independent, open-source, offline-first Android app rebuilt from the ground u
 - [x] Static security & signature audit of the discontinued Swaglight APK ([`docs/security-audit.md`](docs/security-audit.md))
 - [x] Full feature inventory & tiered migration plan ([`docs/feature-migration.md`](docs/feature-migration.md))
 - [x] Project setup, GPL-3.0 license, `.gitignore`, and TDD engineering rules ([`GEMINI.md`](GEMINI.md))
-- [x] **Phase 0:** Reverse-engineered exact Swaglight Quad BLE packet format, checksums, AES switch, polar pixel encoder, golden test vectors, and exhaustive offline/no-location impact matrix ([`docs/protocol.md`](docs/protocol.md)) *(live hardware verification checklist pending physical Quad test)*
+- [x] **Phase 0:** Reverse-engineered exact Swaglight Quad BLE packet format, checksums, AES-128-ECB switch, polar pixel encoder, golden test vectors, and exhaustive offline/no-location impact matrix — **live-verified on physical Swaglight Quad `v1.2 · AES` (`balight032`)** ([`docs/protocol.md`](docs/protocol.md))
 - [x] **Phase 1 (MVP):** Android project scaffold (Gradle 9.6 / AGP 9.5.3 / Kotlin 2.5.0 / Compose BOM `2026.12.00`), pure JVM `:protocol`, `:imaging`, `:core` + Android `:ble`, `:app`, unfiltered BLE scan, Front/Rear wheel slots, handshake/battery/sleep/brightness, procedural presets, Photo Picker photo/GIF import, chunked upload with retry/cancel, and MVP Clear/Delete light flash (`CMD 0x0A`)
 - [ ] **Phase 1.5 (Post-Hardware Validation):** `:imaging` polar decoder + live spinning-wheel POV simulator, polar-wedge supersampling, gamma + black-floor cutoff, and precomputed LUT
-- [ ] **Phase 2:** Calibrated storage capacity & % full indicator, full stored-item browser, playlists/albums, slideshow interval, reverse display, rename, anti-theft lock/alert (native Android alarm audio), GIF merger
+- [ ] **Phase 2:** Calibrated storage capacity & % full indicator, full stored-item browser, playlists/albums, slideshow interval, reverse display, rename, GIF merger
 - [ ] **Phase 3:** Circular wheel DIY canvas editor and optional Hall-sensor riding speedometer
 
 ## Build & Test

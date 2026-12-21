@@ -39,8 +39,8 @@ description: Engineering rules, TDD requirements, simplicity/reuse principles, l
 - **UI architecture:** Single unified Jetpack Compose UI driven by immutable state (`StateFlow`) and hardware capability flags — never duplicate screens per hardware variant.
 
 ## 6. Clean-Room Built-In Assets
-- **Procedural presets only:** All built-in starter wheel presets must be generated in pure Kotlin inside `:imaging` — never copy or bundle vendor `.png` or `.gif` theme files.
-- **Native Android alarm audio:** Anti-theft alerts (`CMD 0x0F`) must use Android's built-in alarm audio (`RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)` or `ToneGenerator`) with zero bundled audio files. On Android 17 (API 37+), start the `connectedDevice` foreground service while the app is visible (when arming lock) or alert via a high-priority alarm notification channel so background audio hardening never silences alerts.
+- **Procedural presets only:** All built-in starter wheel presets must be generated in pure Kotlin inside `:imaging` — never copy or bundle vendor `.png`, `.gif`, or `.mp3` theme files.
+- **No background monitoring services:** Anti-theft lock/alarm (`CMD 0x06`/`0x07`/`0x0F`) is intentionally dropped — do not bundle alarm audio or add background BLE foreground services.
 
 ## 7. Protocol Fidelity & Golden-Vector Testing
 - **Never guess wire bytes:** Every opcode (`0x01`–`0x13`), header/trailer (`6868 ... 16`), checksum, byte order, and polar pixel mapping must cite its verified source in `docs/protocol.md` (derived from reverse-engineering and validated against physical hardware).
