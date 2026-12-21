@@ -1,9 +1,31 @@
+import java.io.FileInputStream
+import java.util.Properties
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.compose.compiler)
 }
+
+val localKeystoreProps = Properties().apply {
+    val file = rootProject.file("keystore.properties")
+    if (file.isFile) {
+        FileInputStream(file).use { load(it) }
+    }
+}
+
+fun signingProp(envName: String, propName: String): String? =
+    System.getenv(envName)?.takeIf { it.isNotBlank() }
+        ?: localKeystoreProps.getProperty(propName)?.takeIf { it.isNotBlank() }
+
+val releaseStorePath = signingProp("SPOKECANVAS_KEYSTORE_PATH", "storeFile")
+val releaseStorePassword = signingProp("SPOKECANVAS_KEYSTORE_PASSWORD", "storePassword")
+val releaseKeyAlias = signingProp("SPOKECANVAS_KEY_ALIAS", "keyAlias")
+val releaseKeyPassword = signingProp("SPOKECANVAS_KEY_PASSWORD", "keyPassword")
+val hasReleaseSigning = !releaseStorePath.isNullOrBlank() &&
+    !releaseStorePassword.isNullOrBlank() &&
+    !releaseKeyAlias.isNullOrBlank() &&
+    !releaseKeyPassword.isNullOrBlank()
 
 android {
     namespace = "io.github.jeremiahcallahan.spokecanvas"
@@ -21,9 +43,24 @@ android {
         versionName = "0.1.0-mvp"
     }
 
+    signingConfigs {
+        if (hasReleaseSigning) {
+            create("release") {
+                storeFile = file(releaseStorePath!!)
+                storePassword = releaseStorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
+            }
+        }
+    }
+
     buildTypes {
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
+            if (hasReleaseSigning) {
+                signingConfig = signingConfigs.getByName("release")
+            }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",

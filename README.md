@@ -54,7 +54,27 @@ Requires JDK 21 and Android SDK Platform `37.2` (Android 17).
 
 # Build the Debug APK (app/build/outputs/apk/debug/app-debug.apk)
 ./gradlew :app:assembleDebug
+
+# Build the R8-shrunk Release APK (app/build/outputs/apk/release/)
+./gradlew :app:assembleRelease
 ```
+
+### Publishing Signed Releases (GitHub Releases)
+
+Every push to `First-pass` or `main` uploads a Debug APK artifact on the **Actions** tab ([ci.yml](.github/workflows/ci.yml)). Pushing any version tag (`v*`, e.g., `git tag v0.1.0-alpha && git push origin v0.1.0-alpha`) automatically runs all tests and lint, builds the R8-shrunk Release APK + SHA-256 checksum, and publishes a **GitHub Release** ([release.yml](.github/workflows/release.yml)).
+
+To sign release APKs automatically in GitHub Actions (keep the keystore private — never commit `*.keystore` or `keystore.properties`):
+
+```powershell
+keytool -genkeypair -v -keystore spokecanvas-release.keystore -alias spokecanvas -keyalg RSA -keysize 2048 -validity 10000
+[Convert]::ToBase64String([IO.File]::ReadAllBytes("spokecanvas-release.keystore")) | Set-Clipboard
+```
+
+Then add these 4 repository secrets under **GitHub → Settings → Secrets and variables → Actions**:
+- `SPOKECANVAS_KEYSTORE_BASE64` — Base64-encoded keystore contents
+- `SPOKECANVAS_KEYSTORE_PASSWORD` — Keystore password
+- `SPOKECANVAS_KEY_ALIAS` — Key alias (e.g., `spokecanvas`)
+- `SPOKECANVAS_KEY_PASSWORD` — Key password
 
 ## Re-running Local APK Analysis (Optional)
 
