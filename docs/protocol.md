@@ -238,6 +238,6 @@ For each quarter-slice `s in 0 until 25`:
 Before finalizing Phase 1's `:ble` transport, confirm these 4 hardware behaviors live against a physical Swaglight Quad:
 
 - [ ] **BLE Scan with `neverForLocation`:** Confirm the Quad's advertised name (`Swaglight*` / `Balight*`) and service UUID (`0xFF00` or `0xFFE0`) appear under Android 12+ `BLUETOOTH_SCAN` (`neverForLocation`).
-- [ ] **Handshake & Firmware Version (`CMD 0x01` → `CMD 0x02`):** Record the exact `mainVersion`, `minVersion`, `maxPdu`, `ledNumPerLightBar`, `firstLedOffsetCenter`, `regCovNum`, and `batteryMv` returned by your Quad (this determines whether `v1.1` plaintext or `v1.2+` AES-128-ECB is active).
+- [ ] **Handshake & Firmware Version (`CMD 0x01` → `CMD 0x02`):** Record the exact `mainVersion`, `minVersion`, `maxPdu`, `ledNumPerLightBar`, `firstLedOffsetCenter`, `regCovNum`, `maxFrameCount`, `devContainerCapacity` (empty vs after uploading 1 frame, to calibrate the % full indicator), and `batteryMv` returned by your Quad (this also determines whether `v1.1` plaintext or `v1.2+` AES-128-ECB is active).
 - [ ] **`CMD 0x03` Checksum Behavior:** Verify whether the Quad firmware accepts the standard checksum over the full payload or expects the legacy APK's `buf[4 .. payloadLen - 1]` checksum quirk.
 - [ ] **Image Upload & Display Verification:** Upload a single procedural test pattern (e.g., 4-quadrant RGB test wheel) and confirm orientation, brightness, and `reverse` mirroring on the spinning wheel.

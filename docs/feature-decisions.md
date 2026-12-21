@@ -10,7 +10,7 @@ Complete inventory of every feature discovered in the decompiled `com.lemaker.sw
 
 | # | Feature | Original App Notes | Suggested Status | Decision |
 |---|---|---|---|---|
-| **1** | **BLE Device Discovery & Scan List** | Scans `Balight*`/`Swaglight*` (`0xFF00` / fallback `0xFFE0`), Android 12+ `BLUETOOTH_SCAN` (`neverForLocation`) + `BLUETOOTH_CONNECT` | Keep (MVP) | _TBD_ |
+| **1** | **BLE Device Discovery & Scan List** | Unfiltered BLE scan (discover any nearby BLE device — no hard MAC/name filter), bubbling likely lights (`0xFF00`/`0xFFE0` service, `Swaglight`/`Balight` name, or `00:15:83` MAC) to the top, rest sorted by RSSI, with a "Show unnamed devices" toggle. Fails fast & cleanly if a non-light lacks GATT service `0xFF00`/`0xFFE0`. Uses only Android 12+ `BLUETOOTH_SCAN` (`neverForLocation`) + `BLUETOOTH_CONNECT`. | Keep (MVP) | _Keep (MVP)_ |
 | **2** | **3-Color Pairing Visual Helper** | Original forced a 3-page wizard; decoded as a name filter (`R=1, G=2, B=3, Black=0`). Show a small 3-color badge next to each scanned light instead of a wizard. | Modify (Phase 2) | _TBD_ |
 | **3** | **Front & Rear Wheel Slots** | Pair and switch between a Front Wheel light and a Back Wheel light | Keep (MVP) | _TBD_ |
 | **4** | **Handshake & Device Info (`CMD 0x01`/`0x02`)** | Reads firmware version (auto-selects plaintext vs AES-128-ECB), LED geometry (`47` LEDs), battery, lock/sleep state, and stored IDs | Keep (MVP) | _TBD_ |
@@ -41,7 +41,8 @@ Complete inventory of every feature discovered in the decompiled `com.lemaker.sw
 |---|---|---|---|---|
 | **16** | **Single Image Upload & Instant Play** | Polar-encode (`14,400` B), check cache (`CMD 0x08`), stream 1000 B chunks (`CMD 0x04`/`0x03`/`0x05`), play (`CMD 0x09`) with progress & cancel | Keep (MVP) | _TBD_ |
 | **17** | **Animated GIF Upload & Play** | Multi-frame upload using the same stream pipeline | Keep (MVP) | _TBD_ |
-| **18** | **On-Device Flash Storage Manager (`CMD 0x0A`)** | View the up to 18 items cached on the light, remaining capacity, play stored items without re-uploading, delete single item, or clear all | Keep (Phase 2) | _TBD_ |
+| **18** | **On-Device Clear / Delete Storage (`CMD 0x0A`)** | Delete individual stored items or clear all flash memory on the light, with clean recovery if firmware returns `EDEV_STORE_SPACE` (`0x06`). *(Full browse & replay of stored items without re-uploading stays Phase 2.)* | Keep (MVP) | _Keep (MVP)_ |
+| **18b** | **Storage Capacity & Percentage Full Indicator *(New)*** | Display on-device flash usage (`used / 18` slots, remaining `devContainerCapacity`, `maxFrameCount`, and % full bar) from `CMD 0x02` *(calibrate % formula against physical Quad `CMD 0x02` response during Phase 1 validation)* | Keep (Phase 2) | _Keep (Phase 2)_ |
 
 ---
 
@@ -64,7 +65,7 @@ Complete inventory of every feature discovered in the decompiled `com.lemaker.sw
 |---|---|---|---|---|
 | **25** | **Battery Gauge (`CMD 0x02`)** | 2S Li-ion voltage (`6.4V`–`8.2V`) shown right on the main connected-device card | Keep (MVP) | _TBD_ |
 | **26** | **Wheel Speedometer / Trip Stats (`CMD 0x10`)** | Current speed, max speed, distance, duration from the light's Hall-effect sensor (zero GPS) | Optional (Phase 3) | _TBD_ |
-| **27** | **Local Ride History Log** | Saves past rides (start/end time, distance, max speed) in local DB | Optional (Phase 3) | _TBD_ |
+| **27** | **Local Ride History Log** | Saves past rides (start/end time, distance, max speed) in local DB | Drop | _Drop (locked)_ |
 | **28** | **Phone GPS (`GPSService`) & Ride Map (`AMap`)** | Required location permissions + Chinese AMap SDK | Drop | _Drop (locked)_ |
 
 ---
