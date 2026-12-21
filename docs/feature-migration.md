@@ -126,10 +126,10 @@ Do **not** migrate any of the following:
 
 ## 6. Recommended Build Phases
 
-1. **Phase 0 — Hardware, Protocol & Offline-Impact Verification (Decompile & Probe)**
-   - **Enumerate all services/features impacted by omitting `android.permission.INTERNET` and `ACCESS_*_LOCATION`** (confirming every original call site is cleanly bypassed, replaced locally, or dropped — including `VerifyClipInfo` / `isClipInfoExit.do`, `GPSService`, AMap, ShareSDK, cloud gallery, accounts, Help/Terms, and `neverForLocation` BLE scan filtering).
-   - Extract exact Swaglight Quad (`S`) byte layouts, framing (`6868 ... 16`), checksum algorithm, commands (`0x01`–`0x13`), 3-color pairing behavior (`BindGuideActivity`), and polar pixel mapping (`Utils`, `BalightObject`, `BitmapEncode`, `BluetoothLeService`) into `docs/protocol.md`.
-   - Test handshake (`0x01` → `0x02`) directly against your physical Quad (e.g., via a quick Python `bleak` script on Windows before writing mobile UI!).
+1. **Phase 0 — Hardware, Protocol & Offline-Impact Verification** *(Static extraction complete — see [`docs/protocol.md`](protocol.md); live hardware checklist pending)*
+   - [x] Enumerated all services/features impacted by omitting `android.permission.INTERNET` and `ACCESS_*_LOCATION` (0 core Quad features impacted; `mainVersion == 1` skips `CMD 0x13` / `api.balight.com` entirely).
+   - [x] Extracted exact Swaglight Quad (`S`) byte layouts, GATT UUIDs (`0xFF00`/`0xFF01`/`0xFF02`), framing (`6868 ... 16`), checksums, conditional AES-128-ECB layer, commands (`0x01`–`0x13`), 3-color pairing name-filter logic, golden byte vectors, and 4-blade polar pixel encoder (`14,400` bytes) into [`docs/protocol.md`](protocol.md).
+   - [ ] Verify the 4-item physical Quad checklist (`neverForLocation` scan visibility, firmware `mainVersion`/`minVersion`, `CMD 0x03` checksum quirk, and 1 test pattern upload).
 2. **Phase 1 — Minimal Working Controller (MVP)**
    - Features: `C-01`, `C-03`, `C-04`, `C-05`, `C-06`, `C-08`, `C-10`, `M-01` (pure-Kotlin procedural presets in `:imaging`), `M-02`.
    - Connect to light, show battery/device info, toggle sleep/brightness, generate a procedural preset or pick a local image/GIF, encode & upload, and play.

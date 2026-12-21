@@ -15,11 +15,13 @@ An independent, open-source, offline-first Android app rebuilt from the ground u
 - [`GEMINI.md`](GEMINI.md) — Project engineering rules (enforced TDD, architecture boundaries, BLE concurrency, clean-room hygiene, and privacy invariants).
 - [`docs/security-audit.md`](docs/security-audit.md) — Static security & privacy audit of the discontinued vendor APK (`com.lemaker.swaglight` v5.2.0).
 - [`docs/feature-migration.md`](docs/feature-migration.md) — Complete feature inventory from the legacy app and tiered redesign roadmap.
+- [`docs/protocol.md`](docs/protocol.md) — Reverse-engineered Swaglight Quad BLE GATT protocol, golden byte vectors, polar LED pixel encoder spec, and exhaustive offline/no-location impact matrix.
 - [`scripts/`](scripts/) — Pure-Python (stdlib-only) static analysis tools for inspecting a locally supplied reference APK:
   - [`scripts/analyze_apk.py`](scripts/analyze_apk.py) — Verifies APK Signing Block (v2/v3) and decodes binary `AndroidManifest.xml`.
   - [`scripts/analyze_dex.py`](scripts/analyze_dex.py) — Parses `classes.dex` packages, endpoints, UUIDs, and sensitive Dalvik API call sites.
   - [`scripts/deep_audit.py`](scripts/deep_audit.py) — Audits APK file types, native `.so` libraries, and bytecode of key classes.
   - [`scripts/extract_features.py`](scripts/extract_features.py) — Extracts first-party classes, key methods, and UI strings from `resources.arsc`.
+  - [`scripts/disassemble_protocol.py`](scripts/disassemble_protocol.py) — Disassembles Dalvik bytecode for protocol classes and audits internet/location dependencies.
 - **Local-only (gitignored):** `apk/`, `unpacked/`, and `analysis/` hold local reference artifacts and generated dumps and are never committed to Git.
 
 ## Progress Roadmap
@@ -27,7 +29,7 @@ An independent, open-source, offline-first Android app rebuilt from the ground u
 - [x] Static security & signature audit of the discontinued Swaglight APK ([`docs/security-audit.md`](docs/security-audit.md))
 - [x] Full feature inventory & tiered migration plan ([`docs/feature-migration.md`](docs/feature-migration.md))
 - [x] Project setup, GPL-3.0 license, `.gitignore`, and TDD engineering rules ([`GEMINI.md`](GEMINI.md))
-- [ ] **Phase 0:** Reverse-engineer exact Swaglight Quad BLE packet format, checksums, and polar pixel encoder (`docs/protocol.md`) + golden test vectors
+- [x] **Phase 0:** Reverse-engineered exact Swaglight Quad BLE packet format, checksums, AES switch, polar pixel encoder, golden test vectors, and exhaustive offline/no-location impact matrix ([`docs/protocol.md`](docs/protocol.md)) *(live hardware verification checklist pending physical Quad test)*
 - [ ] **Phase 1 (MVP):** Android project scaffold (pure JVM `:protocol`, `:imaging`, `:core` + Android `:ble`, `:app`), connect/handshake, battery/sleep/brightness, and single image/GIF upload
 - [ ] **Phase 2:** On-device flash manager, playlists/albums, slideshow interval, reverse display, rename, anti-theft lock/alert, GIF merger
 - [ ] **Phase 3:** Circular wheel DIY canvas editor, live spinning-wheel POV preview, and optional Hall-sensor riding dashboard
