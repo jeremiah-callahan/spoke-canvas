@@ -6,6 +6,7 @@ import io.github.jeremiahcallahan.spokecanvas.core.InMemoryWheelSlotStore
 import io.github.jeremiahcallahan.spokecanvas.core.ScannedDevice
 import io.github.jeremiahcallahan.spokecanvas.core.WheelSlot
 import io.github.jeremiahcallahan.spokecanvas.imaging.DecodedMedia
+import io.github.jeremiahcallahan.spokecanvas.imaging.FramingConfig
 import io.github.jeremiahcallahan.spokecanvas.imaging.RgbaImage
 import io.github.jeremiahcallahan.spokecanvas.imaging.TimedFrame
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -139,6 +140,52 @@ class SpokeCanvasViewModelTest {
         advanceUntilIdle()
         assertNull(vm.uiState.value.errorMessage)
         assertFalse(vm.uiState.value.showFlashFullHint)
+        assertEquals(1, vm.uiState.value.storedResourceIds.size)
+        vm.onClearedForTest()
+    }
+
+    @Test
+    fun `selecting preset or imported media updates live POV preview frames and uploadSelected sends them`() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val peripheral = FakeSwaglightPeripheral(mainVersion = 1, minVersion = 2)
+        val vm = SpokeCanvasViewModel(
+            transport = peripheral,
+            slotStore = InMemoryWheelSlotStore(),
+            ioDispatcher = dispatcher,
+            mainDispatcher = dispatcher,
+        )
+
+        // Default startup already populates a live POV preview
+        assertTrue(vm.uiState.value.previewFrames.isNotEmpty())
+
+        // Selecting an animated polar-native preset updates previewFrames to 4 frames
+        vm.selectPresetForPreview("pulse_rings")
+        assertEquals("Pulse Rings", vm.uiState.value.selectedLabel)
+        assertEquals(4, vm.uiState.value.previewFrames.size)
+        assertFalse(vm.uiState.value.isImportedPreview)
+
+        // Toggling LED gamma & framing updates preview cleanly
+        vm.setGammaEnabled(false)
+        assertFalse(vm.uiState.value.gammaEnabled)
+
+        val imported = DecodedMedia(listOf(TimedFrame(RgbaImage.solid(100, 100, 0xFF00FF00.toInt()), 1000)))
+        vm.selectImportedMediaForPreview("Custom Photo", imported)
+        assertTrue(vm.uiState.value.isImportedPreview)
+        assertEquals("Custom Photo", vm.uiState.value.selectedLabel)
+
+        vm.updateFraming(FramingConfig(zoom = 1.5f, offsetX = 0.2f, offsetY = -0.1f))
+        assertEquals(1.5f, vm.uiState.value.framing.zoom, 0.001f)
+
+        // Connect and send currently previewed media
+        vm.pairAndConnect(ScannedDevice("00:15:83:00:00:01", "balight032", -55))
+        advanceUntilIdle()
+        assertEquals(47, vm.uiState.value.ledCount)
+        assertEquals(19, vm.uiState.value.hubOffset)
+        assertEquals(18, vm.uiState.value.remainingCapacity)
+
+        vm.uploadSelectedPreview()
+        advanceUntilIdle()
+        assertNull(vm.uiState.value.errorMessage)
         assertEquals(1, vm.uiState.value.storedResourceIds.size)
         vm.onClearedForTest()
     }

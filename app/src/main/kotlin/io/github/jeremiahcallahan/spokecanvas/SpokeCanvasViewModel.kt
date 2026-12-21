@@ -13,10 +13,13 @@ import io.github.jeremiahcallahan.spokecanvas.core.WheelSlot
 import io.github.jeremiahcallahan.spokecanvas.core.WheelSlotStore
 import io.github.jeremiahcallahan.spokecanvas.imaging.DecodedMedia
 import io.github.jeremiahcallahan.spokecanvas.imaging.EncodedFrame
+import io.github.jeremiahcallahan.spokecanvas.imaging.FramingConfig
 import io.github.jeremiahcallahan.spokecanvas.imaging.ImagingResult
+import io.github.jeremiahcallahan.spokecanvas.imaging.PolarEncodeOptions
 import io.github.jeremiahcallahan.spokecanvas.imaging.PolarEncoder
 import io.github.jeremiahcallahan.spokecanvas.imaging.PresetDescriptor
 import io.github.jeremiahcallahan.spokecanvas.imaging.StarterPresets
+import io.github.jeremiahcallahan.spokecanvas.imaging.TimedPolarFrame
 import io.github.jeremiahcallahan.spokecanvas.protocol.ResourceId
 import io.github.jeremiahcallahan.spokecanvas.protocol.ResourceType
 import kotlinx.coroutines.CancellationException
@@ -43,6 +46,11 @@ data class SpokeCanvasUiState(
     val connectedAddress: String? = null,
     val modelLabel: String = "",
     val firmwareLabel: String = "",
+    val maxPdu: Int = 10,
+    val ledCount: Int = PolarEncoder.QUAD_LED_COUNT,
+    val hubOffset: Int = PolarEncoder.DEFAULT_HUB_OFFSET,
+    val regCovNum: Int = PolarEncoder.QUARTER_SLICES,
+    val remainingCapacity: Int = 0,
     val batteryMv: Int = 0,
     val batteryPercent: Int = 0,
     val isSleeping: Boolean = false,
@@ -50,7 +58,13 @@ data class SpokeCanvasUiState(
     val maxFrameCount: Int = 20,
     val brightnessPercent: Int = 100,
     val reverseDisplay: Boolean = false,
+    val gammaEnabled: Boolean = true,
+    val framing: FramingConfig = FramingConfig(),
     val presets: List<PresetDescriptor> = StarterPresets.all(),
+    val selectedPresetId: String? = "rainbow_spiral",
+    val selectedLabel: String = "Rainbow Spiral",
+    val isImportedPreview: Boolean = false,
+    val previewFrames: List<TimedPolarFrame> = emptyList(),
     val isUploading: Boolean = false,
     val uploadProgress: Float = 0f,
     val activeUploadLabel: String? = null,
@@ -60,7 +74,8 @@ data class SpokeCanvasUiState(
 )
 
 /**
- * Pure-Kotlin state holder driving the unified Phase 1 Compose UI (GEMINI.md §5).
+ * Pure-Kotlin state holder driving the unified Jetpack Compose UI (GEMINI.md §5).
+ * Generates live wire-accurate POV previews directly through `:imaging`'s pack/decode pipeline.
  */
 class SpokeCanvasViewModel(
     private val transport: BleTransport,
@@ -74,6 +89,7 @@ class SpokeCanvasViewModel(
     private val rawScanned = LinkedHashMap<String, ScannedDevice>()
     private var scanJob: Job? = null
     private var uploadJob: Job? = null
+    private var importedMediaSource: DecodedMedia? = null
 
     private val _uiState = MutableStateFlow(
         SpokeCanvasUiState(pairedLights = slotStore.loadAll()),
@@ -81,6 +97,7 @@ class SpokeCanvasViewModel(
     val uiState: StateFlow<SpokeCanvasUiState> = _uiState.asStateFlow()
 
     init {
+        rebuildLivePreview()
         scope.launch {
             session.state.collect { conn ->
                 _uiState.update { cur ->
@@ -94,6 +111,7 @@ class SpokeCanvasViewModel(
                             batteryMv = 0,
                             batteryPercent = 0,
                             isSleeping = false,
+                            remainingCapacity = 0,
                             storedResourceIds = emptyList(),
                         )
                         is ConnectionState.Connecting -> cur.copy(
@@ -111,6 +129,12 @@ class SpokeCanvasViewModel(
                                 append("v${conn.init.mainVersion}.${conn.init.minVersion}")
                                 append(if (conn.init.requiresEncryption) " · AES" else " · Plain")
                             },
+                            maxPdu = conn.init.maxPdu,
+                            ledCount = conn.deviceInfo.ledNumPerLightBar.takeIf { it in 1..64 }
+                                ?: PolarEncoder.QUAD_LED_COUNT,
+                            hubOffset = conn.deviceInfo.firstLedOffsetCenter.coerceAtLeast(0),
+                            regCovNum = conn.deviceInfo.regCovNum,
+                            remainingCapacity = conn.deviceInfo.remainingCapacity,
                             batteryMv = conn.deviceInfo.batteryMv,
                             batteryPercent = conn.deviceInfo.batteryPercent,
                             isSleeping = conn.deviceInfo.isSleeping,
@@ -185,7 +209,12 @@ class SpokeCanvasViewModel(
         val slot = _uiState.value.activeSlot
         val paired = _uiState.value.pairedLights[slot]
         slotStore.remove(slot)
-        _uiState.update { it.copy(pairedLights = slotStore.loadAll(), statusMessage = "Removed ${slot.name.lowercase()} wheel light") }
+        _uiState.update {
+            it.copy(
+                pairedLights = slotStore.loadAll(),
+                statusMessage = "Removed ${slot.name.lowercase()} wheel light",
+            )
+        }
         if (paired != null && _uiState.value.connectedAddress == paired.address) {
             disconnect()
         }
@@ -207,91 +236,120 @@ class SpokeCanvasViewModel(
     }
 
     fun setBrightness(percent: Int) {
-        _uiState.update { it.copy(brightnessPercent = percent.coerceIn(0, 100)) }
+        val clamped = percent.coerceIn(0, 100)
+        if (_uiState.value.brightnessPercent == clamped) return
+        _uiState.update { it.copy(brightnessPercent = clamped) }
+        rebuildLivePreview()
     }
 
     fun setReverseDisplay(reverse: Boolean) {
+        if (_uiState.value.reverseDisplay == reverse) return
         _uiState.update { it.copy(reverseDisplay = reverse) }
+        rebuildLivePreview()
+    }
+
+    fun setGammaEnabled(enabled: Boolean) {
+        if (_uiState.value.gammaEnabled == enabled) return
+        _uiState.update { it.copy(gammaEnabled = enabled) }
+        rebuildLivePreview()
+    }
+
+    fun updateFraming(framing: FramingConfig) {
+        val clamped = FramingConfig(
+            zoom = framing.zoom.coerceIn(0.5f, 3.0f),
+            offsetX = framing.offsetX.coerceIn(-1.0f, 1.0f),
+            offsetY = framing.offsetY.coerceIn(-1.0f, 1.0f),
+        )
+        _uiState.update { it.copy(framing = clamped) }
+        rebuildLivePreview()
+    }
+
+    fun selectPresetForPreview(presetId: String) {
+        val descriptor = StarterPresets.all().firstOrNull { it.id == presetId }
+        importedMediaSource = null
+        _uiState.update {
+            it.copy(
+                selectedPresetId = presetId,
+                selectedLabel = descriptor?.title ?: presetId,
+                isImportedPreview = false,
+                framing = FramingConfig(),
+                errorMessage = null,
+            )
+        }
+        rebuildLivePreview()
+    }
+
+    fun selectImportedMediaForPreview(label: String, media: DecodedMedia) {
+        importedMediaSource = media
+        _uiState.update {
+            it.copy(
+                selectedPresetId = null,
+                selectedLabel = label,
+                isImportedPreview = true,
+                framing = FramingConfig(),
+                errorMessage = null,
+                statusMessage = "Loaded $label — adjust framing or tap Send to Wheel Light",
+            )
+        }
+        rebuildLivePreview()
+    }
+
+    fun uploadSelectedPreview() {
+        val state = _uiState.value
+        val presetId = state.selectedPresetId
+        val imported = importedMediaSource
+        when {
+            presetId != null -> uploadPreset(presetId)
+            imported != null -> uploadImportedMedia(state.selectedLabel, imported)
+            else -> _uiState.update { it.copy(errorMessage = "Select a pattern or import an image first") }
+        }
     }
 
     fun uploadPreset(presetId: String) {
-        val descriptor = StarterPresets.all().firstOrNull { it.id == presetId }
-        val media = StarterPresets.render(presetId)
-        uploadImportedMedia(label = descriptor?.title ?: presetId, media = media)
-    }
-
-    fun uploadImportedMedia(label: String, media: DecodedMedia) {
-        if (!_uiState.value.isConnected) {
+        selectPresetForPreview(presetId)
+        val state = _uiState.value
+        if (!state.isConnected) {
             _uiState.update { it.copy(errorMessage = "Connect a wheel light first") }
             return
         }
-        uploadJob?.cancel()
-        val brightness = _uiState.value.brightnessPercent
-        val reverse = _uiState.value.reverseDisplay
-        val maxFrames = _uiState.value.maxFrameCount.coerceAtLeast(1)
-        val trimmedFrames = media.frames.take(maxFrames)
+        val descriptor = StarterPresets.all().firstOrNull { it.id == presetId }
+        val label = descriptor?.title ?: presetId
+        val polarMedia = StarterPresets.renderPolar(
+            presetId = presetId,
+            brightnessPercent = state.brightnessPercent,
+            ledCount = state.ledCount,
+            hubOffset = state.hubOffset,
+            gamma = if (state.gammaEnabled) 2.2 else 1.0,
+        )
+        val encodedFrames = polarMedia.frames.take(state.maxFrameCount).map { timed ->
+            EncodedFrame(
+                bytes = PolarEncoder.pack(timed.frame, reverse = state.reverseDisplay),
+                delayMs = timed.delayMs,
+            )
+        }
+        launchEncodedUpload(label = label, encodedFrames = encodedFrames)
+    }
 
-        uploadJob = scope.launch {
-            _uiState.update {
-                it.copy(
-                    isUploading = true,
-                    uploadProgress = 0f,
-                    activeUploadLabel = label,
-                    errorMessage = null,
-                    showFlashFullHint = false,
-                    statusMessage = "Encoding $label…",
-                )
-            }
-            try {
-                val encodedFrames = mutableListOf<EncodedFrame>()
-                val hashInput = mutableListOf<Byte>()
-                for (frame in trimmedFrames) {
-                    when (val enc = PolarEncoder.encode(frame.image, brightnessPercent = brightness, reverse = reverse)) {
-                        is ImagingResult.Failure -> {
-                            _uiState.update {
-                                it.copy(isUploading = false, errorMessage = "Encoding failed: ${enc.error}")
-                            }
-                            return@launch
-                        }
-                        is ImagingResult.Success -> {
-                            encodedFrames.add(EncodedFrame(enc.value, delayMs = frame.delayMs))
-                            enc.value.forEach { b -> hashInput.add(b) }
-                        }
-                    }
+    fun uploadImportedMedia(label: String, media: DecodedMedia) {
+        selectImportedMediaForPreview(label, media)
+        val state = _uiState.value
+        if (!state.isConnected) {
+            _uiState.update { it.copy(errorMessage = "Connect a wheel light first") }
+            return
+        }
+        val options = currentEncodeOptions(state)
+        val trimmedFrames = media.frames.take(state.maxFrameCount)
+        val encodedFrames = mutableListOf<EncodedFrame>()
+        for (frame in trimmedFrames) {
+            when (val enc = PolarEncoder.encode(frame.image, options)) {
+                is ImagingResult.Failure -> {
+                    _uiState.update { it.copy(errorMessage = "Encoding failed: ${enc.error}") }
+                    return
                 }
-                val resId = ResourceId.fromSha256(hashInput.toByteArray())
-                val type = if (encodedFrames.size > 1) ResourceType.GIF else ResourceType.STILL
-                _uiState.update { it.copy(statusMessage = "Uploading $label…") }
-
-                val result = session.uploadAndPlay(
-                    resourceId = resId,
-                    type = type,
-                    frames = encodedFrames,
-                    onProgress = { progress ->
-                        _uiState.update { it.copy(uploadProgress = progress) }
-                    },
-                )
-                when (result) {
-                    is SessionResult.Success -> _uiState.update {
-                        it.copy(
-                            isUploading = false,
-                            uploadProgress = 1f,
-                            statusMessage = "Playing $label on wheel",
-                            errorMessage = null,
-                            showFlashFullHint = false,
-                        )
-                    }
-                    is SessionResult.Failure -> {
-                        _uiState.update { it.copy(isUploading = false) }
-                        reportSessionError(result.error)
-                    }
-                }
-            } catch (_: CancellationException) {
-                _uiState.update {
-                    it.copy(isUploading = false, statusMessage = "Upload cancelled")
-                }
+                is ImagingResult.Success -> encodedFrames.add(EncodedFrame(enc.value, delayMs = frame.delayMs))
             }
         }
+        launchEncodedUpload(label = label, encodedFrames = encodedFrames)
     }
 
     fun cancelUpload() {
@@ -336,6 +394,121 @@ class SpokeCanvasViewModel(
     fun onClearedForTest() {
         scope.cancel()
     }
+
+    private fun launchEncodedUpload(label: String, encodedFrames: List<EncodedFrame>) {
+        uploadJob?.cancel()
+        uploadJob = scope.launch {
+            _uiState.update {
+                it.copy(
+                    isUploading = true,
+                    uploadProgress = 0f,
+                    activeUploadLabel = label,
+                    errorMessage = null,
+                    showFlashFullHint = false,
+                    statusMessage = "Uploading $label…",
+                )
+            }
+            try {
+                val totalBytes = encodedFrames.sumOf { it.bytes.size }
+                val hashInput = ByteArray(totalBytes)
+                var pos = 0
+                for (f in encodedFrames) {
+                    f.bytes.copyInto(hashInput, destinationOffset = pos)
+                    pos += f.bytes.size
+                }
+                val resId = ResourceId.fromSha256(hashInput)
+                val type = if (encodedFrames.size > 1) ResourceType.GIF else ResourceType.STILL
+
+                val result = session.uploadAndPlay(
+                    resourceId = resId,
+                    type = type,
+                    frames = encodedFrames,
+                    onProgress = { progress ->
+                        _uiState.update { it.copy(uploadProgress = progress) }
+                    },
+                )
+                when (result) {
+                    is SessionResult.Success -> _uiState.update {
+                        it.copy(
+                            isUploading = false,
+                            uploadProgress = 1f,
+                            statusMessage = "Playing $label on wheel",
+                            errorMessage = null,
+                            showFlashFullHint = false,
+                        )
+                    }
+                    is SessionResult.Failure -> {
+                        _uiState.update { it.copy(isUploading = false) }
+                        reportSessionError(result.error)
+                    }
+                }
+            } catch (_: CancellationException) {
+                _uiState.update {
+                    it.copy(isUploading = false, statusMessage = "Upload cancelled")
+                }
+            }
+        }
+    }
+
+    /**
+     * Rebuilds the live POV simulator frames directly from the wire-encoded bytes (`pack -> decode`)
+     * so what spins on screen is a bit-exact simulation of the Quad's LEDs (I-01).
+     */
+    private fun rebuildLivePreview() {
+        val state = _uiState.value
+        val gamma = if (state.gammaEnabled) 2.2 else 1.0
+        val presetId = state.selectedPresetId
+        val imported = importedMediaSource
+
+        val rawPolarFrames: List<TimedPolarFrame> = when {
+            presetId != null -> StarterPresets.renderPolar(
+                presetId = presetId,
+                brightnessPercent = state.brightnessPercent,
+                ledCount = state.ledCount,
+                hubOffset = state.hubOffset,
+                gamma = gamma,
+            ).frames
+            imported != null -> {
+                val options = currentEncodeOptions(state)
+                imported.frames.take(state.maxFrameCount).mapNotNull { timed ->
+                    val sampled = PolarEncoder.sampleToPolar(timed.image, options)
+                    if (sampled is ImagingResult.Success) {
+                        TimedPolarFrame(sampled.value, timed.delayMs)
+                    } else {
+                        null
+                    }
+                }
+            }
+            else -> emptyList()
+        }
+
+        // Round-trip through pack() -> decode() so preview reflects exact wire bits (including reverse)
+        val wireDecoded = rawPolarFrames.mapNotNull { timed ->
+            val packed = PolarEncoder.pack(timed.frame, reverse = state.reverseDisplay)
+            val decoded = PolarEncoder.decode(
+                bytes = packed,
+                ledCount = state.ledCount,
+                hubOffset = state.hubOffset,
+                reverse = false, // display as physically seen on wheel
+            )
+            if (decoded is ImagingResult.Success) {
+                TimedPolarFrame(decoded.value, timed.delayMs)
+            } else {
+                null
+            }
+        }
+
+        _uiState.update { it.copy(previewFrames = wireDecoded) }
+    }
+
+    private fun currentEncodeOptions(state: SpokeCanvasUiState): PolarEncodeOptions = PolarEncodeOptions(
+        brightnessPercent = state.brightnessPercent,
+        ledCount = state.ledCount,
+        hubOffset = state.hubOffset,
+        reverse = state.reverseDisplay,
+        gamma = if (state.gammaEnabled) 2.2 else 1.0,
+        framing = state.framing,
+    )
 
     private fun connectToAddress(address: String) {
         scope.launch {

@@ -62,7 +62,10 @@ class MainActivity : ComponentActivity() {
                             val decoded = AndroidMediaLoader.load(contentResolver, uri)
                             withContext(Dispatchers.Main) {
                                 when (decoded) {
-                                    is ImagingResult.Success -> viewModel.uploadImportedMedia("Imported Media", decoded.value)
+                                    is ImagingResult.Success -> viewModel.selectImportedMediaForPreview(
+                                        label = "Imported Media",
+                                        media = decoded.value,
+                                    )
                                     is ImagingResult.Failure -> viewModel.reportError("Could not load media: ${decoded.error}")
                                 }
                             }
@@ -92,7 +95,10 @@ class MainActivity : ComponentActivity() {
                     onToggleSleep = viewModel::toggleSleep,
                     onBrightnessChange = viewModel::setBrightness,
                     onReverseChange = viewModel::setReverseDisplay,
-                    onSelectPreset = viewModel::uploadPreset,
+                    onGammaChange = viewModel::setGammaEnabled,
+                    onFramingChange = viewModel::updateFraming,
+                    onSelectPreset = viewModel::selectPresetForPreview,
+                    onUploadSelected = viewModel::uploadSelectedPreview,
                     onPickLocalMedia = {
                         photoPickerLauncher.launch(
                             PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),

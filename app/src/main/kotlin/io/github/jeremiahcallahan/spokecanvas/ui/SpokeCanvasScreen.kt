@@ -29,6 +29,8 @@ import androidx.compose.material.icons.rounded.BluetoothConnected
 import androidx.compose.material.icons.rounded.BrightnessHigh
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteSweep
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Nightlight
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.PowerSettingsNew
@@ -39,8 +41,8 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -53,13 +55,13 @@ import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Slider
-import androidx.compose.material3.rememberSliderState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.rememberSliderState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -78,8 +80,10 @@ import androidx.compose.ui.unit.dp
 import io.github.jeremiahcallahan.spokecanvas.SpokeCanvasUiState
 import io.github.jeremiahcallahan.spokecanvas.core.ScannedDevice
 import io.github.jeremiahcallahan.spokecanvas.core.WheelSlot
+import io.github.jeremiahcallahan.spokecanvas.imaging.FramingConfig
 import io.github.jeremiahcallahan.spokecanvas.imaging.PresetDescriptor
 import io.github.jeremiahcallahan.spokecanvas.imaging.StarterPresets
+import io.github.jeremiahcallahan.spokecanvas.protocol.DeviceInfo
 import io.github.jeremiahcallahan.spokecanvas.protocol.PairingRingColor
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -101,7 +105,10 @@ fun SpokeCanvasScreen(
     onToggleSleep: () -> Unit,
     onBrightnessChange: (Int) -> Unit,
     onReverseChange: (Boolean) -> Unit,
+    onGammaChange: (Boolean) -> Unit,
+    onFramingChange: (FramingConfig) -> Unit,
     onSelectPreset: (String) -> Unit,
+    onUploadSelected: () -> Unit,
     onPickLocalMedia: () -> Unit,
     onCancelUpload: () -> Unit,
     onClearAllStorage: () -> Unit,
@@ -216,11 +223,26 @@ fun SpokeCanvasScreen(
             }
 
             item {
+                SpinningWheelPreviewCard(
+                    label = state.selectedLabel,
+                    frames = state.previewFrames,
+                    isImportedPreview = state.isImportedPreview,
+                    framing = state.framing,
+                    isConnected = state.isConnected,
+                    isUploading = state.isUploading,
+                    onFramingChange = onFramingChange,
+                    onUploadClick = onUploadSelected,
+                )
+            }
+
+            item {
                 BrightnessAndMountCard(
                     brightnessPercent = state.brightnessPercent,
                     reverseDisplay = state.reverseDisplay,
+                    gammaEnabled = state.gammaEnabled,
                     onBrightnessChange = onBrightnessChange,
                     onReverseChange = onReverseChange,
+                    onGammaChange = onGammaChange,
                 )
             }
 
@@ -237,7 +259,7 @@ fun SpokeCanvasScreen(
                     )
                     FilledTonalButton(
                         onClick = onPickLocalMedia,
-                        enabled = state.isConnected && !state.isUploading,
+                        enabled = !state.isUploading,
                     ) {
                         Icon(Icons.Rounded.PhotoLibrary, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
@@ -254,7 +276,8 @@ fun SpokeCanvasScreen(
                     for (preset in pair) {
                         PresetCard(
                             preset = preset,
-                            enabled = state.isConnected && !state.isUploading,
+                            selected = state.selectedPresetId == preset.id,
+                            enabled = !state.isUploading,
                             onClick = { onSelectPreset(preset.id) },
                             modifier = Modifier.weight(1f),
                         )
@@ -384,6 +407,8 @@ private fun DeviceStatusCard(
     onClearAllStorage: () -> Unit,
 ) {
     val paired = state.pairedLights[state.activeSlot]
+    var showDiagnostics by remember { mutableStateOf(false) }
+
     Card(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         shape = RoundedCornerShape(18.dp),
@@ -444,7 +469,7 @@ private fun DeviceStatusCard(
                     )
                     Spacer(Modifier.weight(1f))
                     Text(
-                        text = "${state.storedResourceIds.size} saved",
+                        text = "${state.storedResourceIds.size}/${DeviceInfo.MAX_STORED_SLOTS} saved",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -483,10 +508,42 @@ private fun DeviceStatusCard(
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    TextButton(onClick = { showDiagnostics = !showDiagnostics }) {
+                        Text("Hardware Info")
+                        Icon(
+                            imageVector = if (showDiagnostics) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                    Spacer(Modifier.weight(1f))
                     TextButton(onClick = onDisconnectClick) { Text("Disconnect") }
                     TextButton(onClick = onForgetClick) { Text("Forget") }
+                }
+
+                if (showDiagnostics) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        shape = RoundedCornerShape(12.dp),
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Text(
+                                text = "LEDs/bar: ${state.ledCount} · Hub offset: ${state.hubOffset} · Slices: ${state.regCovNum}",
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                            Text(
+                                text = "maxPdu: ${state.maxPdu} · maxFrameCount: ${state.maxFrameCount} · remainingCapacity: ${state.remainingCapacity}",
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                        }
+                    }
                 }
             } else {
                 Row(
@@ -546,8 +603,10 @@ private fun UploadProgressCard(
 private fun BrightnessAndMountCard(
     brightnessPercent: Int,
     reverseDisplay: Boolean,
+    gammaEnabled: Boolean,
     onBrightnessChange: (Int) -> Unit,
     onReverseChange: (Boolean) -> Unit,
+    onGammaChange: (Boolean) -> Unit,
 ) {
     val sliderState = rememberSliderState(
         value = brightnessPercent.toFloat(),
@@ -602,6 +661,20 @@ private fun BrightnessAndMountCard(
                 }
                 Switch(checked = reverseDisplay, onCheckedChange = onReverseChange)
             }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("LED Gamma Correction (γ 2.2)", style = MaterialTheme.typography.bodyMedium)
+                    Text(
+                        "Richer colors & crisp black-floor LED cutoff",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Switch(checked = gammaEnabled, onCheckedChange = onGammaChange)
+            }
         }
     }
 }
@@ -609,13 +682,17 @@ private fun BrightnessAndMountCard(
 @Composable
 private fun PresetCard(
     preset: PresetDescriptor,
+    selected: Boolean,
     enabled: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val thumbnail = remember(preset.id) { renderPresetThumbnail(preset.id) }
+    val borderColor = if (selected) MaterialTheme.colorScheme.primary else Color.Transparent
     Card(
-        modifier = modifier.clickable(enabled = enabled, onClick = onClick),
+        modifier = modifier
+            .border(width = if (selected) 2.dp else 0.dp, color = borderColor, shape = RoundedCornerShape(16.dp))
+            .clickable(enabled = enabled, onClick = onClick),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         shape = RoundedCornerShape(16.dp),
     ) {
@@ -628,7 +705,7 @@ private fun PresetCard(
         ) {
             Box(
                 modifier = Modifier
-                    .size(92.dp)
+                    .size(84.dp)
                     .clip(CircleShape)
                     .background(Color.Black)
                     .border(2.dp, MaterialTheme.colorScheme.outline, CircleShape),

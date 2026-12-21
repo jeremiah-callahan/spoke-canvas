@@ -11,6 +11,7 @@ sealed interface ImagingError {
     data class TooManyFrames(val frameCount: Int, val maxFrames: Int) : ImagingError
     data class InvalidGif(val reason: String) : ImagingError
     data class UnsupportedGeometry(val ledCount: Int) : ImagingError
+    data class InvalidFrameBuffer(val actualBytes: Int, val expectedBytes: Int) : ImagingError
 }
 
 /**
@@ -43,6 +44,72 @@ class RgbaImage private constructor(
     }
 }
 
+/**
+ * Flat `[spokes × ledCount]` polar RGB frame (`0x00RRGGBB` per LED) used for bit-exact
+ * encode/decode round-trips, polar-native presets, and live POV wheel simulation (I-01 / I-05 / I-06).
+ */
+class PolarFrame(
+    val ledCount: Int = PolarEncoder.QUAD_LED_COUNT,
+    val hubOffset: Int = PolarEncoder.DEFAULT_HUB_OFFSET,
+    val spokes: Int = PolarEncoder.TOTAL_SPOKES,
+    private val pixels: IntArray = IntArray(spokes * ledCount),
+) {
+    init {
+        require(ledCount > 0 && spokes > 0) { "Invalid PolarFrame geometry: spokes=$spokes ledCount=$ledCount" }
+        require(pixels.size == spokes * ledCount) { "Expected ${spokes * ledCount} pixels, got ${pixels.size}" }
+    }
+
+    fun rgbAt(spoke: Int, led: Int): Int = pixels[spoke * ledCount + led]
+
+    fun setRgb(spoke: Int, led: Int, r: Int, g: Int, b: Int) {
+        pixels[spoke * ledCount + led] =
+            ((r.coerceIn(0, 255)) shl 16) or
+            ((g.coerceIn(0, 255)) shl 8) or
+            b.coerceIn(0, 255)
+    }
+
+    fun setPackedRgb(spoke: Int, led: Int, rgb: Int) {
+        pixels[spoke * ledCount + led] = rgb and 0x00FFFFFF
+    }
+
+    override fun equals(other: Any?): Boolean =
+        other is PolarFrame &&
+            ledCount == other.ledCount &&
+            hubOffset == other.hubOffset &&
+            spokes == other.spokes &&
+            pixels.contentEquals(other.pixels)
+
+    override fun hashCode(): Int {
+        var result = ledCount
+        result = 31 * result + hubOffset
+        result = 31 * result + spokes
+        result = 31 * result + pixels.contentHashCode()
+        return result
+    }
+}
+
+/**
+ * Pan/zoom framing inside the circular wheel display (I-04).
+ * - [zoom]: `1.0f` fits shortest side to the wheel diameter; `> 1.0f` zooms in.
+ * - [offsetX], [offsetY]: normalized center shift in `[-1f, 1f]` of the half-diameter.
+ */
+data class FramingConfig(
+    val zoom: Float = 1f,
+    val offsetX: Float = 0f,
+    val offsetY: Float = 0f,
+)
+
+data class PolarEncodeOptions(
+    val brightnessPercent: Int = 100,
+    val ledCount: Int = PolarEncoder.QUAD_LED_COUNT,
+    val hubOffset: Int = PolarEncoder.DEFAULT_HUB_OFFSET,
+    val reverse: Boolean = false,
+    val gamma: Double = 2.2,
+    val blackFloor: Int = 4,
+    val supersampleGrid: Int = 3,
+    val framing: FramingConfig = FramingConfig(),
+)
+
 data class TimedFrame(
     val image: RgbaImage,
     val delayMs: Int = 100,
@@ -50,6 +117,16 @@ data class TimedFrame(
 
 data class DecodedMedia(
     val frames: List<TimedFrame>,
+    val isAnimated: Boolean = frames.size > 1,
+)
+
+data class TimedPolarFrame(
+    val frame: PolarFrame,
+    val delayMs: Int = 100,
+)
+
+data class PolarMedia(
+    val frames: List<TimedPolarFrame>,
     val isAnimated: Boolean = frames.size > 1,
 )
 

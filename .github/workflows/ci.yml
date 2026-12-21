@@ -2,7 +2,7 @@ name: Android CI
 
 on:
   push:
-    branches: [ main, First-pass ]
+    branches: [ main, First-pass, 'phase-*' ]
   pull_request:
 
 jobs:
