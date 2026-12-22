@@ -37,6 +37,7 @@ import kotlin.random.Random
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -70,6 +71,10 @@ data class SpokeCanvasUiState(
     val autoSleepEnabled: Boolean = false,
     val autoSleepSeconds: Int = 180,
     val hallSensorFault: Boolean = false,
+    val isHallMonitorActive: Boolean = false,
+    val hallPulseCount: Int = 0,
+    val lastSpeedRaw: String? = null,
+    val lastSpeedNumeric: Float? = null,
     val storedResourceIds: List<ResourceId> = emptyList(),
     val storedLabels: Map<String, String> = emptyMap(),
     val maxFrameCount: Int = 20,
@@ -116,6 +121,7 @@ class SpokeCanvasViewModel(
     private val rawScanned = LinkedHashMap<String, ScannedDevice>()
     private var scanJob: Job? = null
     private var uploadJob: Job? = null
+    private var hallMonitorJob: Job? = null
     private var importedMediaSource: DecodedMedia? = null
     private var maxObservedCapacity: Int = 0
 
@@ -149,6 +155,9 @@ class SpokeCanvasViewModel(
                                 storageUsage = StorageUsage.from(0, 0, 0),
                                 storedResourceIds = emptyList(),
                                 hallSensorFault = false,
+                                hallPulseCount = 0,
+                                lastSpeedRaw = null,
+                                lastSpeedNumeric = null,
                             )
                         }
                         is ConnectionState.Connecting -> cur.copy(
@@ -592,6 +601,51 @@ class SpokeCanvasViewModel(
 
     fun dismissHallFault() {
         _uiState.update { it.copy(hallSensorFault = false) }
+    }
+
+    /**
+     * Enables or disables live `CMD 0x10` Hall-sensor & speed telemetry collection.
+     * Kept OFF on the main screen to preserve battery life and activated strictly while
+     * the dedicated Magnet & Speed Alignment page is open.
+     */
+    fun setHallMonitorActive(active: Boolean) {
+        if (!active) {
+            hallMonitorJob?.cancel()
+            hallMonitorJob = null
+            _uiState.update { it.copy(isHallMonitorActive = false) }
+            return
+        }
+        if (hallMonitorJob?.isActive == true) return
+        _uiState.update { it.copy(isHallMonitorActive = true) }
+        hallMonitorJob = scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            session.events.collect { event ->
+                if (event is UnsolicitedEvent.SpeedTelemetry) {
+                    val numeric = Regex("""[-+]?\d+(?:\.\d+)?""")
+                        .find(event.rawSpeedText)
+                        ?.value
+                        ?.toFloatOrNull()
+                    _uiState.update { cur ->
+                        cur.copy(
+                            hallPulseCount = cur.hallPulseCount + 1,
+                            lastSpeedRaw = event.rawSpeedText,
+                            lastSpeedNumeric = numeric,
+                            hallSensorFault = false,
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    fun resetHallMonitor() {
+        _uiState.update {
+            it.copy(
+                hallPulseCount = 0,
+                lastSpeedRaw = null,
+                lastSpeedNumeric = null,
+                hallSensorFault = false,
+            )
+        }
     }
 
     fun dismissBanner() {

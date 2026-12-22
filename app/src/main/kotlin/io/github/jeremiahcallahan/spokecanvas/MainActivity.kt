@@ -120,6 +120,8 @@ class MainActivity : ComponentActivity() {
                     onDeleteAlbum = viewModel::deleteAlbum,
                     onPlayAlbum = viewModel::uploadAndPlayAlbum,
                     onMergeAsGif = viewModel::mergePresetsAsGifAndPreview,
+                    onSetHallMonitorActive = viewModel::setHallMonitorActive,
+                    onResetHallMonitor = viewModel::resetHallMonitor,
                     onDismissHallFault = viewModel::dismissHallFault,
                     onDismissBanner = viewModel::dismissBanner,
                 )

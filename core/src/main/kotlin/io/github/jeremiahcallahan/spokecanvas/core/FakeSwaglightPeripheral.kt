@@ -101,6 +101,11 @@ class FakeSwaglightPeripheral(
         emitFrame(FrameCodec.encode(byteArrayOf(0x01, 0x01, SwaglightCommands.OPCODE_HALL_FAULT.toByte(), 0x00, 0x01)))
     }
 
+    fun emitUnsolicitedSpeedTelemetry(rawSpeedText: String) {
+        val header = byteArrayOf(0x01, 0x01, SwaglightCommands.OPCODE_SPEED_INFO.toByte(), 0x00)
+        emitFrame(FrameCodec.encode(header + rawSpeedText.encodeToByteArray()))
+    }
+
     private fun handleFrame(frame: ProtocolFrame) {
         val opcode = frame.opcode
         receivedOpcodes.add(opcode)

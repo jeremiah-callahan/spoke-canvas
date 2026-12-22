@@ -35,6 +35,7 @@ import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Nightlight
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.PowerSettingsNew
+import androidx.compose.material.icons.rounded.Sensors
 import androidx.compose.material.icons.rounded.WbSunny
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -126,11 +127,24 @@ fun SpokeCanvasScreen(
     onDeleteAlbum: (String) -> Unit,
     onPlayAlbum: (String) -> Unit,
     onMergeAsGif: (String, List<String>) -> Unit,
+    onSetHallMonitorActive: (Boolean) -> Unit,
+    onResetHallMonitor: () -> Unit,
     onDismissHallFault: () -> Unit,
     onDismissBanner: () -> Unit,
 ) {
     var showScanSheet by remember { mutableStateOf(false) }
     var showQuickStartSheet by remember { mutableStateOf(false) }
+    var showHallAlignmentPage by remember { mutableStateOf(false) }
+
+    if (showHallAlignmentPage) {
+        HallAlignmentPage(
+            state = state,
+            onSetMonitorActive = onSetHallMonitorActive,
+            onResetCounter = onResetHallMonitor,
+            onBack = { showHallAlignmentPage = false },
+        )
+        return
+    }
 
     Scaffold(
         topBar = {
@@ -237,6 +251,7 @@ fun SpokeCanvasScreen(
                     onForgetClick = onForgetActiveSlot,
                     onToggleSleep = onToggleSleep,
                     onClearAllStorage = onClearAllStorage,
+                    onOpenHallAlignment = { showHallAlignmentPage = true },
                 )
             }
 
@@ -475,6 +490,7 @@ private fun DeviceStatusCard(
     onForgetClick: () -> Unit,
     onToggleSleep: () -> Unit,
     onClearAllStorage: () -> Unit,
+    onOpenHallAlignment: () -> Unit,
 ) {
     val paired = state.pairedLights[state.activeSlot]
     var showDiagnostics by remember { mutableStateOf(false) }
@@ -574,6 +590,15 @@ private fun DeviceStatusCard(
                         Spacer(Modifier.width(6.dp))
                         Text("Clear Flash")
                     }
+                }
+
+                OutlinedButton(
+                    onClick = onOpenHallAlignment,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Icon(Icons.Rounded.Sensors, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Magnet & Speed Alignment")
                 }
 
                 Row(

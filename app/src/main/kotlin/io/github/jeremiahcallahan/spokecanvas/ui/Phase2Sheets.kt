@@ -1,25 +1,33 @@
 package io.github.jeremiahcallahan.spokecanvas.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesomeMotion
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Sensors
 import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.Warning
@@ -28,6 +36,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -37,11 +46,15 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -57,6 +70,7 @@ import io.github.jeremiahcallahan.spokecanvas.core.WheelAlbum
 import io.github.jeremiahcallahan.spokecanvas.imaging.PresetDescriptor
 import io.github.jeremiahcallahan.spokecanvas.protocol.ResourceId
 import io.github.jeremiahcallahan.spokecanvas.protocol.SwaglightCommands
+import java.util.Locale
 
 @Composable
 fun HallSensorFaultBanner(onDismiss: () -> Unit) {
@@ -532,5 +546,166 @@ fun QuickStartSheetContent() {
         Text("• Riding POV Speed: Full wheel graphics appear once the wheel spins above ~6–8 mph (10–12 km/h) with the fork magnet passing the Hall-effect sensor.", style = MaterialTheme.typography.bodySmall)
         Text("• Mirrored Side: If text or graphics look flipped, toggle Reverse / Mirror Side and re-upload.", style = MaterialTheme.typography.bodySmall)
         Spacer(Modifier.height(16.dp))
+    }
+}
+
+/**
+ * Dedicated battery-conscious Magnet & Speed Alignment page.
+ * Activates live `CMD 0x10` telemetry listening strictly while open and stops it on exit.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun HallAlignmentPage(
+    state: SpokeCanvasUiState,
+    onSetMonitorActive: (Boolean) -> Unit,
+    onResetCounter: () -> Unit,
+    onBack: () -> Unit,
+) {
+    DisposableEffect(Unit) {
+        onSetMonitorActive(true)
+        onDispose {
+            onSetMonitorActive(false)
+        }
+    }
+    BackHandler(onBack = onBack)
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text("Magnet & Speed Alignment", fontWeight = FontWeight.Bold) },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
+                    }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.background,
+                ),
+            )
+        },
+    ) { padding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding)
+                .verticalScroll(rememberScrollState())
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            val statusColor = when {
+                !state.isConnected -> MaterialTheme.colorScheme.surfaceVariant
+                state.hallSensorFault -> MaterialTheme.colorScheme.errorContainer
+                state.hallPulseCount > 0 -> MaterialTheme.colorScheme.primaryContainer
+                else -> MaterialTheme.colorScheme.surfaceVariant
+            }
+            val statusContentColor = when {
+                !state.isConnected -> MaterialTheme.colorScheme.onSurfaceVariant
+                state.hallSensorFault -> MaterialTheme.colorScheme.onErrorContainer
+                state.hallPulseCount > 0 -> MaterialTheme.colorScheme.onPrimaryContainer
+                else -> MaterialTheme.colorScheme.onSurface
+            }
+
+            Card(
+                colors = CardDefaults.cardColors(containerColor = statusColor),
+                shape = RoundedCornerShape(18.dp),
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Icon(
+                            imageVector = when {
+                                state.hallSensorFault -> Icons.Rounded.Warning
+                                state.hallPulseCount > 0 -> Icons.Rounded.CheckCircle
+                                else -> Icons.Rounded.Sensors
+                            },
+                            contentDescription = null,
+                            tint = statusContentColor,
+                            modifier = Modifier.size(28.dp),
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            val title = when {
+                                !state.isConnected -> "Light Disconnected"
+                                state.hallSensorFault -> "Hall Sensor Fault (CMD 0x12)"
+                                state.hallPulseCount > 0 -> "Magnet Signal Detected"
+                                else -> "Listening for Magnet Pass…"
+                            }
+                            Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = statusContentColor)
+                            Text(
+                                text = "Live telemetry runs only on this page to save battery.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = statusContentColor.copy(alpha = 0.85f),
+                            )
+                        }
+                    }
+
+                    HorizontalDivider(color = statusContentColor.copy(alpha = 0.25f))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Column {
+                            Text("Speed Packets", style = MaterialTheme.typography.labelSmall, color = statusContentColor.copy(alpha = 0.8f))
+                            Text(
+                                text = "${state.hallPulseCount}",
+                                style = MaterialTheme.typography.headlineMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = statusContentColor,
+                            )
+                        }
+                        Column(horizontalAlignment = Alignment.End) {
+                            Text("Latest CMD 0x10 Reading", style = MaterialTheme.typography.labelSmall, color = statusContentColor.copy(alpha = 0.8f))
+                            Text(
+                                text = state.lastSpeedRaw ?: "—",
+                                style = MaterialTheme.typography.headlineMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = statusContentColor,
+                            )
+                        }
+                    }
+
+                    val numeric = state.lastSpeedNumeric
+                    if (numeric != null) {
+                        val mph = numeric * 0.621371f
+                        Text(
+                            text = String.format(Locale.US, "Parsed value: %.1f (if km/h → %.1f mph)", numeric, mph),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = statusContentColor,
+                        )
+                    }
+
+                    OutlinedButton(
+                        onClick = onResetCounter,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Reset Counter")
+                    }
+                }
+            }
+
+            Card(
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                shape = RoundedCornerShape(18.dp),
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text("Finding & Aligning the Fork Magnet", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                    Text("1. Remember the layout: the Hall-effect sensor spins inside the wheel light (near the hub/inner base of one LED arm), while the stationary magnet mounts on your fork blade or rear stay.", style = MaterialTheme.typography.bodySmall)
+                    Text("2. 30-second sweep test: hold your magnet 2–5 mm from the hub & inner arms and sweep slowly past each arm. Flip the magnet over if needed — many Hall sensors trigger on only one magnetic pole.", style = MaterialTheme.typography.bodySmall)
+                    Text("3. Watch this screen and the LEDs: rhythmic passes trigger POV scanlines and increment Speed Packets above.", style = MaterialTheme.typography.bodySmall)
+                    Text("4. Final mount: fasten the magnet to the fork/stay at that exact radial distance with a 2–5 mm air gap, and spin the wheel slowly by hand to verify clearance.", style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        }
     }
 }

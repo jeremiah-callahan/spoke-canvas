@@ -268,4 +268,53 @@ class SpokeCanvasViewModelTest {
 
         vm.onClearedForTest()
     }
+
+    @Test
+    fun `live Hall and speed monitor only collects CMD 0x10 telemetry while feature page is active`() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val peripheral = FakeSwaglightPeripheral(mainVersion = 1, minVersion = 2)
+        val vm = SpokeCanvasViewModel(
+            transport = peripheral,
+            slotStore = InMemoryWheelSlotStore(),
+            ioDispatcher = dispatcher,
+            mainDispatcher = dispatcher,
+        )
+
+        vm.pairAndConnect(ScannedDevice("00:15:83:00:00:01", "balight032", -55))
+        advanceUntilIdle()
+
+        // Default off (battery-saving): CMD 0x10 packets are ignored
+        assertFalse(vm.uiState.value.isHallMonitorActive)
+        peripheral.emitUnsolicitedSpeedTelemetry("14.2")
+        advanceUntilIdle()
+        assertEquals(0, vm.uiState.value.hallPulseCount)
+        assertNull(vm.uiState.value.lastSpeedRaw)
+
+        // Activate dedicated Magnet & Speed Alignment page
+        vm.setHallMonitorActive(true)
+        advanceUntilIdle()
+        assertTrue(vm.uiState.value.isHallMonitorActive)
+
+        peripheral.emitUnsolicitedSpeedTelemetry("18.5")
+        advanceUntilIdle()
+        assertEquals(1, vm.uiState.value.hallPulseCount)
+        assertEquals("18.5", vm.uiState.value.lastSpeedRaw)
+        assertEquals(18.5f, vm.uiState.value.lastSpeedNumeric!!, 0.001f)
+
+        // Reset clears counters while staying active
+        vm.resetHallMonitor()
+        assertEquals(0, vm.uiState.value.hallPulseCount)
+        assertNull(vm.uiState.value.lastSpeedRaw)
+
+        // Leaving page turns off collector immediately to preserve battery
+        vm.setHallMonitorActive(false)
+        advanceUntilIdle()
+        assertFalse(vm.uiState.value.isHallMonitorActive)
+        peripheral.emitUnsolicitedSpeedTelemetry("22.0")
+        advanceUntilIdle()
+        assertEquals(0, vm.uiState.value.hallPulseCount)
+        assertNull(vm.uiState.value.lastSpeedRaw)
+
+        vm.onClearedForTest()
+    }
 }
