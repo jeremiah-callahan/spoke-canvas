@@ -6,80 +6,213 @@
     android:viewportWidth="108"
     android:viewportHeight="108">
 
-    <!-- Soft canvas drop-shadow beneath the hub -->
-    <path
-        android:fillAlpha="0.45"
-        android:fillColor="#06080C"
-        android:pathData="M54,39 A17,17 0 1,0 54,73 A17,17 0 1,0 54,39 Z" />
+    <!-- Luminous ambient radial glow behind the 4-arm LED spoke wheel (electric cyan + magenta + amber) -->
+    <path android:pathData="M54,21 A33,33 0 1,0 54,87 A33,33 0 1,0 54,21 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:centerX="54"
+                android:centerY="54"
+                android:gradientRadius="33"
+                android:type="radial">
+                <item android:color="#4000E5FF" android:offset="0.25" />
+                <item android:color="#24FF40A0" android:offset="0.62" />
+                <item android:color="#00FFB300" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
 
-    <!-- 8 fine metallic steel spokes radiating out from the hub flange (NO outer tire/rim) -->
-    <!-- Cardinal + intermediate spokes (r = 12 to r = 30, well inside 66dp adaptive safe zone) -->
+    <!-- Glowing POV light-trail sweep arcs (spinning spoke-light effect, NO outer tire) -->
+    <!-- Outer POV arc segments (r = 28.5): Electric Cyan, Neon Magenta, Amber -->
     <path
-        android:pathData="M54,42 L54,23 M54,66 L54,85 M42,54 L23,54 M66,54 L85,54 M48.2,43.5 L39.0,27.5 M59.8,64.5 L69.0,80.5 M43.5,48.2 L27.5,39.0 M64.5,59.8 L80.5,69.0 M59.8,43.5 L69.0,27.5 M48.2,64.5 L39.0,80.5 M64.5,48.2 L80.5,39.0 M43.5,59.8 L27.5,69.0"
-        android:strokeAlpha="0.72"
+        android:pathData="M54,25.5 A28.5,28.5 0 0,1 74.15,33.85"
+        android:strokeAlpha="0.32"
+        android:strokeColor="#00E5FF"
+        android:strokeLineCap="round"
+        android:strokeWidth="4.6" />
+    <path
+        android:pathData="M54,25.5 A28.5,28.5 0 0,1 74.15,33.85"
+        android:strokeAlpha="0.92"
+        android:strokeColor="#00E5FF"
+        android:strokeLineCap="round"
+        android:strokeWidth="2.0" />
+
+    <path
+        android:pathData="M82.5,54 A28.5,28.5 0 0,1 74.15,74.15"
+        android:strokeAlpha="0.32"
+        android:strokeColor="#FFB300"
+        android:strokeLineCap="round"
+        android:strokeWidth="4.6" />
+    <path
+        android:pathData="M82.5,54 A28.5,28.5 0 0,1 74.15,74.15"
+        android:strokeAlpha="0.92"
+        android:strokeColor="#FFB300"
+        android:strokeLineCap="round"
+        android:strokeWidth="2.0" />
+
+    <path
+        android:pathData="M54,82.5 A28.5,28.5 0 0,1 33.85,74.15"
+        android:strokeAlpha="0.32"
+        android:strokeColor="#FF40A0"
+        android:strokeLineCap="round"
+        android:strokeWidth="4.6" />
+    <path
+        android:pathData="M54,82.5 A28.5,28.5 0 0,1 33.85,74.15"
+        android:strokeAlpha="0.92"
+        android:strokeColor="#FF40A0"
+        android:strokeLineCap="round"
+        android:strokeWidth="2.0" />
+
+    <path
+        android:pathData="M25.5,54 A28.5,28.5 0 0,1 33.85,33.85"
+        android:strokeAlpha="0.32"
+        android:strokeColor="#00E5FF"
+        android:strokeLineCap="round"
+        android:strokeWidth="4.6" />
+    <path
+        android:pathData="M25.5,54 A28.5,28.5 0 0,1 33.85,33.85"
+        android:strokeAlpha="0.92"
+        android:strokeColor="#00E5FF"
+        android:strokeLineCap="round"
+        android:strokeWidth="2.0" />
+
+    <!-- Mid POV light-trail sweep arcs (r = 22.0): alternating Amber, Magenta, Cyan -->
+    <path
+        android:pathData="M61.0,33.15 A22.0,22.0 0 0,1 74.85,47.0"
+        android:strokeAlpha="0.28"
+        android:strokeColor="#FF40A0"
+        android:strokeLineCap="round"
+        android:strokeWidth="3.8" />
+    <path
+        android:pathData="M61.0,33.15 A22.0,22.0 0 0,1 74.85,47.0"
+        android:strokeAlpha="0.88"
+        android:strokeColor="#FF40A0"
+        android:strokeLineCap="round"
+        android:strokeWidth="1.6" />
+
+    <path
+        android:pathData="M74.85,61.0 A22.0,22.0 0 0,1 61.0,74.85"
+        android:strokeAlpha="0.28"
+        android:strokeColor="#00E5FF"
+        android:strokeLineCap="round"
+        android:strokeWidth="3.8" />
+    <path
+        android:pathData="M74.85,61.0 A22.0,22.0 0 0,1 61.0,74.85"
+        android:strokeAlpha="0.88"
+        android:strokeColor="#00E5FF"
+        android:strokeLineCap="round"
+        android:strokeWidth="1.6" />
+
+    <path
+        android:pathData="M47.0,74.85 A22.0,22.0 0 0,1 33.15,61.0"
+        android:strokeAlpha="0.28"
+        android:strokeColor="#FFB300"
+        android:strokeLineCap="round"
+        android:strokeWidth="3.8" />
+    <path
+        android:pathData="M47.0,74.85 A22.0,22.0 0 0,1 33.15,61.0"
+        android:strokeAlpha="0.88"
+        android:strokeColor="#FFB300"
+        android:strokeLineCap="round"
+        android:strokeWidth="1.6" />
+
+    <path
+        android:pathData="M33.15,47.0 A22.0,22.0 0 0,1 47.0,33.15"
+        android:strokeAlpha="0.28"
+        android:strokeColor="#FF40A0"
+        android:strokeLineCap="round"
+        android:strokeWidth="3.8" />
+    <path
+        android:pathData="M33.15,47.0 A22.0,22.0 0 0,1 47.0,33.15"
+        android:strokeAlpha="0.88"
+        android:strokeColor="#FF40A0"
+        android:strokeLineCap="round"
+        android:strokeWidth="1.6" />
+
+    <!-- Fine steel bicycle spokes radiating from the hub flange (NO outer tire/rim) -->
+    <path
+        android:pathData="M54,42 L54,23.5 M54,66 L54,84.5 M42,54 L23.5,54 M66,54 L84.5,54 M48.2,43.5 L39.5,28.5 M59.8,64.5 L68.5,79.5 M43.5,48.2 L28.5,39.5 M64.5,59.8 L79.5,68.5 M59.8,43.5 L68.5,28.5 M48.2,64.5 L39.5,79.5 M64.5,48.2 L79.5,39.5 M43.5,59.8 L28.5,68.5"
+        android:strokeAlpha="0.58"
         android:strokeColor="#C8D6E8"
         android:strokeLineCap="round"
-        android:strokeWidth="1.4" />
+        android:strokeWidth="1.2" />
 
-    <!-- 4 Swaglight Quad stylized LED light arms at 45°, 135°, 225°, 315° (no tire) -->
-    <!-- Top-Right arm (Electric Cyan) -->
+    <!-- 4 Glowing Swaglight Quad LED Blade Arms (45° X-layout in Cyan, Amber, Magenta) -->
+    <!-- Arm 1 (Top-Right): Electric Cyan bloom + core -->
     <path
-        android:pathData="M64.2,43.8 L75.2,32.8"
-        android:strokeAlpha="0.35"
+        android:pathData="M63.5,44.5 L76.2,31.8"
+        android:strokeAlpha="0.34"
         android:strokeColor="#00E5FF"
         android:strokeLineCap="round"
-        android:strokeWidth="5.2" />
+        android:strokeWidth="7.4" />
     <path
-        android:pathData="M64.2,43.8 L75.2,32.8"
+        android:pathData="M63.5,44.5 L76.2,31.8"
         android:strokeColor="#00E5FF"
         android:strokeLineCap="round"
-        android:strokeWidth="2.4" />
+        android:strokeWidth="3.0" />
 
-    <!-- Bottom-Right arm (Warm Amber) -->
+    <!-- Arm 2 (Bottom-Right): Warm Amber bloom + core -->
     <path
-        android:pathData="M64.2,64.2 L75.2,75.2"
-        android:strokeAlpha="0.35"
+        android:pathData="M63.5,63.5 L76.2,76.2"
+        android:strokeAlpha="0.34"
         android:strokeColor="#FFB300"
         android:strokeLineCap="round"
-        android:strokeWidth="5.2" />
+        android:strokeWidth="7.4" />
     <path
-        android:pathData="M64.2,64.2 L75.2,75.2"
+        android:pathData="M63.5,63.5 L76.2,76.2"
         android:strokeColor="#FFB300"
         android:strokeLineCap="round"
-        android:strokeWidth="2.4" />
+        android:strokeWidth="3.0" />
 
-    <!-- Bottom-Left arm (Neon Magenta) -->
+    <!-- Arm 3 (Bottom-Left): Neon Magenta bloom + core -->
     <path
-        android:pathData="M43.8,64.2 L32.8,75.2"
-        android:strokeAlpha="0.35"
+        android:pathData="M44.5,63.5 L31.8,76.2"
+        android:strokeAlpha="0.34"
         android:strokeColor="#FF40A0"
         android:strokeLineCap="round"
-        android:strokeWidth="5.2" />
+        android:strokeWidth="7.4" />
     <path
-        android:pathData="M43.8,64.2 L32.8,75.2"
+        android:pathData="M44.5,63.5 L31.8,76.2"
         android:strokeColor="#FF40A0"
         android:strokeLineCap="round"
-        android:strokeWidth="2.4" />
+        android:strokeWidth="3.0" />
 
-    <!-- Top-Left arm (Luminous Violet) -->
+    <!-- Arm 4 (Top-Left): Gradient Cyan -> Magenta -> Amber bloom + core -->
     <path
-        android:pathData="M43.8,43.8 L32.8,32.8"
-        android:strokeAlpha="0.35"
-        android:strokeColor="#A855F7"
+        android:pathData="M44.5,44.5 L31.8,31.8"
+        android:strokeAlpha="0.34"
+        android:strokeColor="#FF40A0"
         android:strokeLineCap="round"
-        android:strokeWidth="5.2" />
+        android:strokeWidth="7.4" />
     <path
-        android:pathData="M43.8,43.8 L32.8,32.8"
-        android:strokeColor="#A855F7"
+        android:pathData="M44.5,44.5 L31.8,31.8"
         android:strokeLineCap="round"
-        android:strokeWidth="2.4" />
+        android:strokeWidth="3.0">
+        <aapt:attr name="android:strokeColor">
+            <gradient
+                android:endX="31.8"
+                android:endY="31.8"
+                android:startX="44.5"
+                android:startY="44.5"
+                android:type="linear">
+                <item android:color="#FFB300" android:offset="0.0" />
+                <item android:color="#FF40A0" android:offset="0.5" />
+                <item android:color="#00E5FF" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
 
-    <!-- Crisp white-hot LED beads centered along the 4 Quad arms -->
+    <!-- Luminous white-hot LED diodes centered along all 4 Quad arms -->
     <path
         android:fillColor="#FFFFFF"
-        android:pathData="M66.45,40.5 a1.05,1.05 0 1,0 2.1,0 a1.05,1.05 0 1,0 -2.1,0 Z M70.45,36.5 a1.05,1.05 0 1,0 2.1,0 a1.05,1.05 0 1,0 -2.1,0 Z M74.15,32.8 a1.05,1.05 0 1,0 2.1,0 a1.05,1.05 0 1,0 -2.1,0 Z M66.45,67.5 a1.05,1.05 0 1,0 2.1,0 a1.05,1.05 0 1,0 -2.1,0 Z M70.45,71.5 a1.05,1.05 0 1,0 2.1,0 a1.05,1.05 0 1,0 -2.1,0 Z M74.15,75.2 a1.05,1.05 0 1,0 2.1,0 a1.05,1.05 0 1,0 -2.1,0 Z M39.45,67.5 a1.05,1.05 0 1,0 2.1,0 a1.05,1.05 0 1,0 -2.1,0 Z M35.45,71.5 a1.05,1.05 0 1,0 2.1,0 a1.05,1.05 0 1,0 -2.1,0 Z M31.75,75.2 a1.05,1.05 0 1,0 2.1,0 a1.05,1.05 0 1,0 -2.1,0 Z M39.45,40.5 a1.05,1.05 0 1,0 2.1,0 a1.05,1.05 0 1,0 -2.1,0 Z M35.45,36.5 a1.05,1.05 0 1,0 2.1,0 a1.05,1.05 0 1,0 -2.1,0 Z M31.75,32.8 a1.05,1.05 0 1,0 2.1,0 a1.05,1.05 0 1,0 -2.1,0 Z" />
+        android:pathData="M65.95,41.0 a1.05,1.05 0 1,0 2.1,0 a1.05,1.05 0 1,0 -2.1,0 Z M70.25,36.7 a1.05,1.05 0 1,0 2.1,0 a1.05,1.05 0 1,0 -2.1,0 Z M74.45,32.5 a1.15,1.15 0 1,0 2.3,0 a1.15,1.15 0 1,0 -2.3,0 Z M65.95,67.0 a1.05,1.05 0 1,0 2.1,0 a1.05,1.05 0 1,0 -2.1,0 Z M70.25,71.3 a1.05,1.05 0 1,0 2.1,0 a1.05,1.05 0 1,0 -2.1,0 Z M74.45,75.5 a1.15,1.15 0 1,0 2.3,0 a1.15,1.15 0 1,0 -2.3,0 Z M39.95,67.0 a1.05,1.05 0 1,0 2.1,0 a1.05,1.05 0 1,0 -2.1,0 Z M35.65,71.3 a1.05,1.05 0 1,0 2.1,0 a1.05,1.05 0 1,0 -2.1,0 Z M31.25,75.5 a1.15,1.15 0 1,0 2.3,0 a1.15,1.15 0 1,0 -2.3,0 Z M39.95,41.0 a1.05,1.05 0 1,0 2.1,0 a1.05,1.05 0 1,0 -2.1,0 Z M35.65,36.7 a1.05,1.05 0 1,0 2.1,0 a1.05,1.05 0 1,0 -2.1,0 Z M31.25,32.5 a1.15,1.15 0 1,0 2.3,0 a1.15,1.15 0 1,0 -2.3,0 Z" />
 
-    <!-- Outer machined aluminum bicycle hub flange (r = 14.5) -->
+    <!-- Soft drop-shadow behind the machined hub -->
+    <path
+        android:fillAlpha="0.50"
+        android:fillColor="#06080C"
+        android:pathData="M54,38.5 A16.0,16.0 0 1,0 54,70.5 A16.0,16.0 0 1,0 54,38.5 Z" />
+
+    <!-- Stylized machined aluminum bicycle wheel hub flange (r = 14.5) -->
     <path android:pathData="M54,39.5 A14.5,14.5 0 1,0 54,68.5 A14.5,14.5 0 1,0 54,39.5 Z">
         <aapt:attr name="android:fillColor">
             <gradient
@@ -88,37 +221,37 @@
                 android:startX="42"
                 android:startY="42"
                 android:type="linear">
-                <item android:color="#EEF4FC" android:offset="0.0" />
+                <item android:color="#F1F6FD" android:offset="0.0" />
                 <item android:color="#A7B7CC" android:offset="0.55" />
-                <item android:color="#64748B" android:offset="1.0" />
+                <item android:color="#62738A" android:offset="1.0" />
             </gradient>
         </aapt:attr>
     </path>
 
-    <!-- Machined bevel ring on hub flange -->
+    <!-- Machined bevel highlight on hub flange -->
     <path
         android:pathData="M54,40.5 A13.5,13.5 0 1,0 54,67.5 A13.5,13.5 0 1,0 54,40.5 Z"
-        android:strokeAlpha="0.5"
+        android:strokeAlpha="0.55"
         android:strokeColor="#FFFFFF"
         android:strokeWidth="0.9" />
 
-    <!-- 8 drilled spoke-flange eyelet holes symmetrically centered on R = 11.4 around (54, 54) -->
+    <!-- 8 drilled spoke-flange eyelet holes symmetrically centered on R = 11.4 -->
     <path
         android:fillColor="#18202C"
         android:pathData="M52.85,42.6 a1.15,1.15 0 1,0 2.3,0 a1.15,1.15 0 1,0 -2.3,0 Z M60.91,45.94 a1.15,1.15 0 1,0 2.3,0 a1.15,1.15 0 1,0 -2.3,0 Z M64.25,54.0 a1.15,1.15 0 1,0 2.3,0 a1.15,1.15 0 1,0 -2.3,0 Z M60.91,62.06 a1.15,1.15 0 1,0 2.3,0 a1.15,1.15 0 1,0 -2.3,0 Z M52.85,65.4 a1.15,1.15 0 1,0 2.3,0 a1.15,1.15 0 1,0 -2.3,0 Z M44.79,62.06 a1.15,1.15 0 1,0 2.3,0 a1.15,1.15 0 1,0 -2.3,0 Z M41.45,54.0 a1.15,1.15 0 1,0 2.3,0 a1.15,1.15 0 1,0 -2.3,0 Z M44.79,45.94 a1.15,1.15 0 1,0 2.3,0 a1.15,1.15 0 1,0 -2.3,0 Z" />
 
     <!-- Inner anodized hub body (r = 8.4) -->
     <path
-        android:fillColor="#1B2332"
+        android:fillColor="#171E2B"
         android:pathData="M54,45.6 A8.4,8.4 0 1,0 54,62.4 A8.4,8.4 0 1,0 54,45.6 Z" />
 
-    <!-- Precision cyan anodized lockring accent (r = 7.2) -->
+    <!-- Electric cyan anodized lockring (r = 7.2) -->
     <path
         android:pathData="M54,46.8 A7.2,7.2 0 1,0 54,61.2 A7.2,7.2 0 1,0 54,46.8 Z"
         android:strokeColor="#00E5FF"
-        android:strokeWidth="1.2" />
+        android:strokeWidth="1.25" />
 
-    <!-- Axle collar (r = 5.4) -->
+    <!-- Machined axle collar (r = 5.4) -->
     <path
         android:fillColor="#D4DFEE"
         android:pathData="M54,48.6 A5.4,5.4 0 1,0 54,59.4 A5.4,5.4 0 1,0 54,48.6 Z" />
