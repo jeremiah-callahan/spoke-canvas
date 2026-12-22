@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Monochrome stylized bicycle wheel hub + radiating spokes (no tire) for Material You themed icons -->
+    <path
+        android:pathData="M54,41 L54,23 M54,67 L54,85 M41,54 L23,54 M67,54 L85,54"
+        android:strokeColor="#FFFFFF"
+        android:strokeLineCap="round"
+        android:strokeWidth="2.0" />
+
+    <!-- Emphasized 4-arm Quad diagonal spokes -->
+    <path
+        android:pathData="M63.5,44.5 L76.5,31.5 M63.5,63.5 L76.5,76.5 M44.5,63.5 L31.5,76.5 M44.5,44.5 L31.5,31.5"
+        android:strokeColor="#FFFFFF"
+        android:strokeLineCap="round"
+        android:strokeWidth="3.2" />
+
+    <!-- Hub flange ring with hollow center axle bore -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:fillType="evenOdd"
+        android:pathData="M54,40 A14,14 0 1,0 54,68 A14,14 0 1,0 54,40 Z M54,49.5 A4.5,4.5 0 1,0 54,58.5 A4.5,4.5 0 1,0 54,49.5 Z" />
+</vector>
