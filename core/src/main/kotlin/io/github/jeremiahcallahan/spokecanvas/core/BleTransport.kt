@@ -1,5 +1,10 @@
 package io.github.jeremiahcallahan.spokecanvas.core
 
+import io.github.jeremiahcallahan.spokecanvas.imaging.EncodedFrame
+import io.github.jeremiahcallahan.spokecanvas.protocol.DeviceInfo
+import io.github.jeremiahcallahan.spokecanvas.protocol.ResourceId
+import io.github.jeremiahcallahan.spokecanvas.protocol.ResourceType
+import kotlin.math.roundToInt
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 
@@ -100,5 +105,110 @@ class InMemoryWheelSlotStore(
 
     override fun remove(slot: WheelSlot) {
         map.remove(slot)
+    }
+}
+
+data class PlaylistUploadItem(
+    val resourceId: ResourceId,
+    val type: ResourceType,
+    val frames: List<EncodedFrame>,
+    val gifSpeedMultiplier: Float = 1.0f,
+)
+
+/**
+ * Calibrated on-device flash storage readout combining slot count (`used / 18`) and
+ * hardware `devContainerCapacity` (Feature #18b / C-07).
+ */
+data class StorageUsage(
+    val usedSlots: Int,
+    val maxSlots: Int,
+    val remainingCapacity: Int,
+    val maxObservedCapacity: Int,
+    val percentFull: Int,
+) {
+    companion object {
+        fun from(
+            usedSlots: Int,
+            remainingCapacity: Int,
+            maxObservedCapacity: Int,
+            maxSlots: Int = DeviceInfo.MAX_STORED_SLOTS,
+        ): StorageUsage {
+            val safeMaxSlots = maxSlots.coerceAtLeast(1)
+            val slotPct = ((usedSlots.toFloat() / safeMaxSlots) * 100f).roundToInt().coerceIn(0, 100)
+            val safeMaxCap = maxOf(maxObservedCapacity, remainingCapacity, 1)
+            val capPct = if (maxObservedCapacity > 0) {
+                (((safeMaxCap - remainingCapacity).toFloat() / safeMaxCap) * 100f).roundToInt().coerceIn(0, 100)
+            } else {
+                slotPct
+            }
+            return StorageUsage(
+                usedSlots = usedSlots.coerceAtLeast(0),
+                maxSlots = safeMaxSlots,
+                remainingCapacity = remainingCapacity.coerceAtLeast(0),
+                maxObservedCapacity = safeMaxCap,
+                percentFull = maxOf(slotPct, capPct),
+            )
+        }
+    }
+}
+
+/**
+ * Local named playlist / album (Feature #21 / M-03, capped at 8 items like original app).
+ */
+data class WheelAlbum(
+    val id: String,
+    val name: String,
+    val presetIds: List<String>,
+) {
+    companion object {
+        const val MAX_ITEMS: Int = 8
+
+        fun create(id: String, name: String, presetIds: List<String>): WheelAlbum =
+            WheelAlbum(
+                id = id,
+                name = name.trim().ifBlank { "Untitled Album" }.take(24),
+                presetIds = presetIds.distinct().take(MAX_ITEMS),
+            )
+    }
+}
+
+interface AlbumStore {
+    fun loadAll(): List<WheelAlbum>
+    fun save(album: WheelAlbum)
+    fun delete(albumId: String)
+}
+
+class InMemoryAlbumStore(initial: List<WheelAlbum> = emptyList()) : AlbumStore {
+    private val map = LinkedHashMap<String, WheelAlbum>().apply {
+        initial.forEach { put(it.id, it) }
+    }
+
+    override fun loadAll(): List<WheelAlbum> = map.values.toList()
+
+    override fun save(album: WheelAlbum) {
+        map[album.id] = album
+    }
+
+    override fun delete(albumId: String) {
+        map.remove(albumId)
+    }
+}
+
+/**
+ * Local friendly label registry mapping uploaded 32-byte [ResourceId]s to human-readable titles
+ * for the on-device flash browser (Feature #18).
+ */
+interface ResourceLabelStore {
+    fun loadAll(): Map<String, String>
+    fun saveLabel(resourceId: ResourceId, label: String)
+}
+
+class InMemoryResourceLabelStore : ResourceLabelStore {
+    private val map = LinkedHashMap<String, String>()
+
+    override fun loadAll(): Map<String, String> = map.toMap()
+
+    override fun saveLabel(resourceId: ResourceId, label: String) {
+        map[resourceId.hex] = label
     }
 }

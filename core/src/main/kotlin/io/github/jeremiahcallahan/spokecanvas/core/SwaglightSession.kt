@@ -15,6 +15,8 @@ import io.github.jeremiahcallahan.spokecanvas.protocol.SwaglightCommands
 import io.github.jeremiahcallahan.spokecanvas.protocol.SwaglightParsers
 import io.github.jeremiahcallahan.spokecanvas.protocol.TransResChecksumMode
 import io.github.jeremiahcallahan.spokecanvas.protocol.UnsolicitedEvent
+import kotlin.math.roundToInt
+import kotlin.random.Random
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -75,6 +77,7 @@ class SwaglightSession(
     private val chunkTimeoutMs: Long = 1_000L,
     private val maxChunkRetries: Int = 3,
     private val transResChecksumMode: TransResChecksumMode = TransResChecksumMode.STANDARD,
+    private val random: Random = Random.Default,
 ) {
     private val _state = MutableStateFlow<ConnectionState>(ConnectionState.Disconnected)
     val state: StateFlow<ConnectionState> = _state.asStateFlow()
@@ -107,7 +110,6 @@ class SwaglightSession(
 
             startCollectors()
 
-            // Step 1: CMD 0x01 InitDevice (never call CMD 0x13 DRM check)
             val initFrame = when (val r = sendAndAwait(SwaglightCommands.initDevice(), SwaglightCommands.OPCODE_INIT, commandTimeoutMs)) {
                 is SessionResult.Failure -> {
                     cleanupAfterFailure()
@@ -123,7 +125,6 @@ class SwaglightSession(
                 is ProtocolResult.Success -> parsed.value
             }
 
-            // Step 2: CMD 0x02 GetDeviceInfo
             val infoFrame = when (val r = sendAndAwait(SwaglightCommands.getDeviceInfo(), SwaglightCommands.OPCODE_GET_DEVICE_INFO, commandTimeoutMs)) {
                 is SessionResult.Failure -> {
                     cleanupAfterFailure()
@@ -180,115 +181,100 @@ class SwaglightSession(
         }
     }
 
+    suspend fun renameDevice(newName: String): SessionResult<Unit> = withContext(dispatcher) {
+        val cleaned = newName.trim().take(SwaglightCommands.MAX_DEVICE_NAME_BYTES)
+        require(cleaned.isNotEmpty()) { "Device name must not be blank" }
+        commandMutex.withLock {
+            val current = _state.value as? ConnectionState.Connected
+                ?: return@withLock SessionResult.Failure(SessionError.NotConnected)
+            val bytes = SwaglightCommands.changeDeviceName(cleaned, encrypt = current.init.requiresEncryption)
+            val resp = when (val r = sendAndAwait(bytes, SwaglightCommands.OPCODE_CHANGE_DEV_NAME, commandTimeoutMs)) {
+                is SessionResult.Failure -> return@withLock r
+                is SessionResult.Success -> r.value
+            }
+            parseStatusOrError(resp)
+        }
+    }
+
+    suspend fun configAutoSleep(enable: Boolean, sleepSeconds: Int): SessionResult<Unit> = withContext(dispatcher) {
+        commandMutex.withLock {
+            val current = _state.value as? ConnectionState.Connected
+                ?: return@withLock SessionResult.Failure(SessionError.NotConnected)
+            val bytes = SwaglightCommands.configSleepMode(
+                enable = enable,
+                sleepSeconds = sleepSeconds,
+                encrypt = current.init.requiresEncryption,
+            )
+            val resp = when (val r = sendAndAwait(bytes, SwaglightCommands.OPCODE_CONFIG_SLEEP, commandTimeoutMs)) {
+                is SessionResult.Failure -> return@withLock r
+                is SessionResult.Success -> r.value
+            }
+            parseStatusOrError(resp)
+        }
+    }
+
+    suspend fun playStoredResources(
+        resourceIds: List<ResourceId>,
+        intervalMs: Int = 3000,
+        randomize: Boolean = false,
+    ): SessionResult<Unit> = withContext(dispatcher) {
+        require(resourceIds.isNotEmpty()) { "resourceIds must not be empty" }
+        commandMutex.withLock {
+            val current = _state.value as? ConnectionState.Connected
+                ?: return@withLock SessionResult.Failure(SessionError.NotConnected)
+            playResourcesLocked(current, resourceIds, intervalMs, randomize)
+        }
+    }
+
     suspend fun uploadAndPlay(
         resourceId: ResourceId,
         type: ResourceType,
         frames: List<EncodedFrame>,
         playIntervalMs: Int = 3000,
+        gifSpeedMultiplier: Float = 1.0f,
+        onProgress: (Float) -> Unit = {},
+    ): SessionResult<Unit> = uploadPlaylistAndPlay(
+        items = listOf(PlaylistUploadItem(resourceId, type, frames, gifSpeedMultiplier)),
+        intervalMs = playIntervalMs,
+        randomize = false,
+        onProgress = onProgress,
+    )
+
+    suspend fun uploadPlaylistAndPlay(
+        items: List<PlaylistUploadItem>,
+        intervalMs: Int = 3000,
+        randomize: Boolean = false,
         onProgress: (Float) -> Unit = {},
     ): SessionResult<Unit> = withContext(dispatcher) {
-        require(frames.isNotEmpty()) { "frames must not be empty" }
+        require(items.isNotEmpty()) { "items must not be empty" }
         commandMutex.withLock {
             val current = _state.value as? ConnectionState.Connected
                 ?: return@withLock SessionResult.Failure(SessionError.NotConnected)
-            val encrypt = current.init.requiresEncryption
-
+            val trimmed = items.take(DeviceInfo.MAX_STORED_SLOTS)
             onProgress(0f)
 
-            // 1. CMD 0x08 RequestSendRes (deduplicates if already cached on device flash)
-            val gifGap = frames.first().delayMs.coerceIn(20, 0xFFFF)
-            val reqBytes = SwaglightCommands.requestSendRes(
-                type = type,
-                frameCount = frames.size,
-                playGapMs = gifGap,
-                resourceId = resourceId,
-                encrypt = encrypt,
-            )
-            val reqResp = when (val r = sendAndAwait(reqBytes, SwaglightCommands.OPCODE_REQUEST_SEND_RES, commandTimeoutMs)) {
-                is SessionResult.Failure -> return@withLock r
-                is SessionResult.Success -> r.value
-            }
-            val reqStatus = when (val p = SwaglightParsers.parseStatus(reqResp)) {
-                is ProtocolResult.Failure -> return@withLock SessionResult.Failure(SessionError.Protocol(p.error))
-                is ProtocolResult.Success -> p.value
-            }
-
-            when (reqStatus) {
-                FirmwareStatus.FLASH_FULL -> return@withLock SessionResult.Failure(SessionError.FlashFull)
-                FirmwareStatus.PHOTO_ID_EXISTS -> {
-                    // Already stored in flash -> jump directly to PlayRes (CMD 0x09)!
-                    onProgress(0.95f)
+            val itemWeight = 0.95f / trimmed.size.toFloat()
+            trimmed.forEachIndexed { idx, item ->
+                val baseProgress = idx * itemWeight
+                when (
+                    val up = uploadSingleItemLocked(
+                        encrypt = current.init.requiresEncryption,
+                        item = item,
+                        onItemProgress = { frac ->
+                            onProgress((baseProgress + frac * itemWeight).coerceIn(0f, 0.95f))
+                        },
+                    )
+                ) {
+                    is SessionResult.Failure -> return@withLock up
+                    is SessionResult.Success -> Unit
                 }
-                FirmwareStatus.OK -> {
-                    val totalBytes = frames.sumOf { it.bytes.size }.coerceAtLeast(1)
-                    var sentBytes = 0
-
-                    for ((frameIdx, frame) in frames.withIndex()) {
-                        // 2a. CMD 0x04 OpenRes
-                        val openBytes = SwaglightCommands.openRes(
-                            frameIndex = frameIdx,
-                            frameByteSize = frame.bytes.size,
-                            encrypt = encrypt,
-                        )
-                        val openResp = when (val r = sendAndAwait(openBytes, SwaglightCommands.OPCODE_OPEN_RES, commandTimeoutMs)) {
-                            is SessionResult.Failure -> return@withLock r
-                            is SessionResult.Success -> r.value
-                        }
-                        when (val s = parseStatusOrError(openResp)) {
-                            is SessionResult.Failure -> return@withLock s
-                            is SessionResult.Success -> Unit
-                        }
-
-                        // 2b. CMD 0x03 TransRes chunks (up to 1000 B each) with deterministic retries
-                        var offset = 0
-                        while (offset < frame.bytes.size) {
-                            val chunkLen = minOf(SwaglightCommands.MAX_CHUNK_BYTES, frame.bytes.size - offset)
-                            val chunk = frame.bytes.copyOfRange(offset, offset + chunkLen)
-                            val transBytes = SwaglightCommands.transRes(
-                                offset = offset,
-                                chunk = chunk,
-                                checksumMode = transResChecksumMode,
-                            )
-                            when (val chunkRes = sendChunkWithRetry(transBytes)) {
-                                is SessionResult.Failure -> return@withLock chunkRes
-                                is SessionResult.Success -> Unit
-                            }
-                            offset += chunkLen
-                            sentBytes += chunkLen
-                            onProgress((sentBytes.toFloat() / totalBytes.toFloat()).coerceIn(0f, 0.95f))
-                        }
-
-                        // 2c. CMD 0x05 CloseRes
-                        val closeBytes = SwaglightCommands.closeRes(frameIndex = frameIdx, encrypt = encrypt)
-                        val closeResp = when (val r = sendAndAwait(closeBytes, SwaglightCommands.OPCODE_CLOSE_RES, commandTimeoutMs)) {
-                            is SessionResult.Failure -> return@withLock r
-                            is SessionResult.Success -> r.value
-                        }
-                        when (val s = parseStatusOrError(closeResp)) {
-                            is SessionResult.Failure -> return@withLock s
-                            is SessionResult.Success -> Unit
-                        }
-                    }
-                }
-                else -> return@withLock SessionResult.Failure(SessionError.Firmware(reqStatus))
             }
 
-            // 3. CMD 0x09 PlayRes
-            val playBytes = SwaglightCommands.playRes(
-                resourceIds = listOf(resourceId),
-                intervalMs = playIntervalMs,
-                encrypt = encrypt,
-            )
-            val playResp = when (val r = sendAndAwait(playBytes, SwaglightCommands.OPCODE_PLAY_RES, commandTimeoutMs)) {
-                is SessionResult.Failure -> return@withLock r
-                is SessionResult.Success -> r.value
-            }
-            when (val s = parseStatusOrError(playResp)) {
-                is SessionResult.Failure -> return@withLock s
+            when (val played = playResourcesLocked(current, trimmed.map { it.resourceId }, intervalMs, randomize)) {
+                is SessionResult.Failure -> return@withLock played
                 is SessionResult.Success -> Unit
             }
 
-            // 4. Refresh DeviceInfo (CMD 0x02) so stored IDs & capacity stay accurate
             refreshDeviceInfoLocked(current)
             onProgress(1f)
             SessionResult.Success(Unit)
@@ -311,6 +297,113 @@ class SwaglightSession(
             val bytes = SwaglightCommands.deleteAllRes(encrypt = current.init.requiresEncryption)
             deleteAndRefreshLocked(current, bytes)
         }
+    }
+
+    private suspend fun uploadSingleItemLocked(
+        encrypt: Boolean,
+        item: PlaylistUploadItem,
+        onItemProgress: (Float) -> Unit,
+    ): SessionResult<Unit> {
+        require(item.frames.isNotEmpty()) { "frames must not be empty" }
+        val speed = item.gifSpeedMultiplier.coerceIn(0.25f, 4.0f)
+        val gifGap = (item.frames.first().delayMs / speed).roundToInt().coerceIn(20, 0xFFFF)
+
+        val reqBytes = SwaglightCommands.requestSendRes(
+            type = item.type,
+            frameCount = item.frames.size,
+            playGapMs = gifGap,
+            resourceId = item.resourceId,
+            encrypt = encrypt,
+        )
+        val reqResp = when (val r = sendAndAwait(reqBytes, SwaglightCommands.OPCODE_REQUEST_SEND_RES, commandTimeoutMs)) {
+            is SessionResult.Failure -> return r
+            is SessionResult.Success -> r.value
+        }
+        val reqStatus = when (val p = SwaglightParsers.parseStatus(reqResp)) {
+            is ProtocolResult.Failure -> return SessionResult.Failure(SessionError.Protocol(p.error))
+            is ProtocolResult.Success -> p.value
+        }
+
+        return when (reqStatus) {
+            FirmwareStatus.FLASH_FULL -> SessionResult.Failure(SessionError.FlashFull)
+            FirmwareStatus.PHOTO_ID_EXISTS -> {
+                onItemProgress(1f)
+                SessionResult.Success(Unit)
+            }
+            FirmwareStatus.OK -> {
+                val totalBytes = item.frames.sumOf { it.bytes.size }.coerceAtLeast(1)
+                var sentBytes = 0
+
+                for ((frameIdx, frame) in item.frames.withIndex()) {
+                    val openBytes = SwaglightCommands.openRes(
+                        frameIndex = frameIdx,
+                        frameByteSize = frame.bytes.size,
+                        encrypt = encrypt,
+                    )
+                    val openResp = when (val r = sendAndAwait(openBytes, SwaglightCommands.OPCODE_OPEN_RES, commandTimeoutMs)) {
+                        is SessionResult.Failure -> return r
+                        is SessionResult.Success -> r.value
+                    }
+                    when (val s = parseStatusOrError(openResp)) {
+                        is SessionResult.Failure -> return s
+                        is SessionResult.Success -> Unit
+                    }
+
+                    var offset = 0
+                    while (offset < frame.bytes.size) {
+                        val chunkLen = minOf(SwaglightCommands.MAX_CHUNK_BYTES, frame.bytes.size - offset)
+                        val chunk = frame.bytes.copyOfRange(offset, offset + chunkLen)
+                        val transBytes = SwaglightCommands.transRes(
+                            offset = offset,
+                            chunk = chunk,
+                            checksumMode = transResChecksumMode,
+                        )
+                        when (val chunkRes = sendChunkWithRetry(transBytes)) {
+                            is SessionResult.Failure -> return chunkRes
+                            is SessionResult.Success -> Unit
+                        }
+                        offset += chunkLen
+                        sentBytes += chunkLen
+                        onItemProgress((sentBytes.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f))
+                    }
+
+                    val closeBytes = SwaglightCommands.closeRes(frameIndex = frameIdx, encrypt = encrypt)
+                    val closeResp = when (val r = sendAndAwait(closeBytes, SwaglightCommands.OPCODE_CLOSE_RES, commandTimeoutMs)) {
+                        is SessionResult.Failure -> return r
+                        is SessionResult.Success -> r.value
+                    }
+                    when (val s = parseStatusOrError(closeResp)) {
+                        is SessionResult.Failure -> return s
+                        is SessionResult.Success -> Unit
+                    }
+                }
+                SessionResult.Success(Unit)
+            }
+            else -> SessionResult.Failure(SessionError.Firmware(reqStatus))
+        }
+    }
+
+    private suspend fun playResourcesLocked(
+        current: ConnectionState.Connected,
+        resourceIds: List<ResourceId>,
+        intervalMs: Int,
+        randomize: Boolean,
+    ): SessionResult<Unit> {
+        val ordered = if (randomize && resourceIds.size > 1) {
+            resourceIds.shuffled(random)
+        } else {
+            resourceIds
+        }
+        val playBytes = SwaglightCommands.playRes(
+            resourceIds = ordered.take(DeviceInfo.MAX_STORED_SLOTS),
+            intervalMs = intervalMs.coerceIn(500, 0xFFFF),
+            encrypt = current.init.requiresEncryption,
+        )
+        val playResp = when (val r = sendAndAwait(playBytes, SwaglightCommands.OPCODE_PLAY_RES, commandTimeoutMs)) {
+            is SessionResult.Failure -> return r
+            is SessionResult.Success -> r.value
+        }
+        return parseStatusOrError(playResp)
     }
 
     private suspend fun deleteAndRefreshLocked(

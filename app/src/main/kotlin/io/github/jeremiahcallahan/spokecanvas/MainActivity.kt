@@ -38,6 +38,8 @@ class MainActivity : ComponentActivity() {
         viewModel = SpokeCanvasViewModel(
             transport = AndroidBleTransport(applicationContext),
             slotStore = SharedPrefsWheelStore(applicationContext),
+            albumStore = SharedPrefsAlbumStore(applicationContext),
+            labelStore = SharedPrefsResourceLabelStore(applicationContext),
         )
 
         setContent {
@@ -96,6 +98,11 @@ class MainActivity : ComponentActivity() {
                     onBrightnessChange = viewModel::setBrightness,
                     onReverseChange = viewModel::setReverseDisplay,
                     onGammaChange = viewModel::setGammaEnabled,
+                    onSlideshowIntervalChange = viewModel::setSlideshowIntervalSeconds,
+                    onSlideshowRandomChange = viewModel::setSlideshowRandomOrder,
+                    onGifSpeedChange = viewModel::setGifSpeedMultiplier,
+                    onApplyAutoSleep = viewModel::configureAutoSleep,
+                    onRenameLight = viewModel::renameActiveLight,
                     onFramingChange = viewModel::updateFraming,
                     onSelectPreset = viewModel::selectPresetForPreview,
                     onUploadSelected = viewModel::uploadSelectedPreview,
@@ -105,7 +112,15 @@ class MainActivity : ComponentActivity() {
                         )
                     },
                     onCancelUpload = viewModel::cancelUpload,
+                    onPlayStored = viewModel::playStoredItem,
+                    onPlayAllStored = viewModel::playAllStoredItems,
+                    onDeleteStored = viewModel::deleteStoredItem,
                     onClearAllStorage = viewModel::clearAllLightStorage,
+                    onSaveAlbum = viewModel::saveAlbum,
+                    onDeleteAlbum = viewModel::deleteAlbum,
+                    onPlayAlbum = viewModel::uploadAndPlayAlbum,
+                    onMergeAsGif = viewModel::mergePresetsAsGifAndPreview,
+                    onDismissHallFault = viewModel::dismissHallFault,
                     onDismissBanner = viewModel::dismissBanner,
                 )
             }

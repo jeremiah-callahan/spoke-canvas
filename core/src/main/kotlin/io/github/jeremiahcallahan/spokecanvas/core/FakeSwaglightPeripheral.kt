@@ -58,6 +58,18 @@ class FakeSwaglightPeripheral(
     val receivedOpcodes: MutableList<Int> = mutableListOf()
     var receivedChunkCount: Int = 0
         private set
+    var deviceName: String = "Swaglight123"
+        private set
+    var autoSleepEnabled: Boolean = false
+        private set
+    var autoSleepSeconds: Int = 0
+        private set
+    var lastGifGapMs: Int = 0
+        private set
+    var lastPlayIntervalMs: Int = 0
+        private set
+    var lastPlayedIds: List<ResourceId> = emptyList()
+        private set
 
     override fun scanDevices(): Flow<ScannedDevice> = flowOf(*advertisedDevices.toTypedArray())
 
@@ -83,6 +95,10 @@ class FakeSwaglightPeripheral(
 
     fun emitUnsolicitedAntiTheftAlarm() {
         emitFrame(FrameCodec.encode(byteArrayOf(0x01, 0x01, SwaglightCommands.OPCODE_ALERT.toByte(), 0x00, 0x01)))
+    }
+
+    fun emitUnsolicitedHallSensorFault() {
+        emitFrame(FrameCodec.encode(byteArrayOf(0x01, 0x01, SwaglightCommands.OPCODE_HALL_FAULT.toByte(), 0x00, 0x01)))
     }
 
     private fun handleFrame(frame: ProtocolFrame) {
@@ -125,6 +141,7 @@ class FakeSwaglightPeripheral(
 
             SwaglightCommands.OPCODE_REQUEST_SEND_RES -> {
                 val args = if (encrypted) AesPayloadCipher.decrypt(rawArgs) else rawArgs
+                lastGifGapMs = (args[2].toInt() and 0xFF) or ((args[3].toInt() and 0xFF) shl 8)
                 val resId = ResourceId.fromBytes(args.copyOfRange(4, 4 + ResourceId.BYTE_LENGTH))
                 val status = when {
                     simulateFlashFull || storedIds.size >= DeviceInfo.MAX_STORED_SLOTS -> FirmwareStatus.FLASH_FULL
@@ -161,7 +178,20 @@ class FakeSwaglightPeripheral(
                 emitStatus(0x01, 0x01, 0x05, 0x03, FirmwareStatus.OK)
             }
 
-            SwaglightCommands.OPCODE_PLAY_RES -> emitStatus(0x01, 0x01, 0x09, 0x05, FirmwareStatus.OK)
+            SwaglightCommands.OPCODE_PLAY_RES -> {
+                val args = if (encrypted) AesPayloadCipher.decrypt(rawArgs) else rawArgs
+                val count = (args[1].toInt() and 0xFF).coerceIn(0, DeviceInfo.MAX_STORED_SLOTS)
+                lastPlayIntervalMs = (args[2].toInt() and 0xFF) or ((args[3].toInt() and 0xFF) shl 8)
+                val ids = mutableListOf<ResourceId>()
+                for (i in 0 until count) {
+                    val off = 4 + i * ResourceId.BYTE_LENGTH
+                    if (off + ResourceId.BYTE_LENGTH <= args.size) {
+                        ids.add(ResourceId.fromBytes(args.copyOfRange(off, off + ResourceId.BYTE_LENGTH)))
+                    }
+                }
+                lastPlayedIds = ids
+                emitStatus(0x01, 0x01, 0x09, 0x05, FirmwareStatus.OK)
+            }
 
             SwaglightCommands.OPCODE_DEL_RES -> {
                 val args = if (encrypted) AesPayloadCipher.decrypt(rawArgs) else rawArgs
@@ -199,6 +229,21 @@ class FakeSwaglightPeripheral(
             SwaglightCommands.OPCODE_UNLOCK -> {
                 isLocked = false
                 emitStatus(0x01, 0x01, 0x07, 0x04, FirmwareStatus.OK)
+            }
+
+            SwaglightCommands.OPCODE_CHANGE_DEV_NAME -> {
+                val args = if (encrypted) AesPayloadCipher.decrypt(rawArgs) else rawArgs
+                deviceName = args.copyOfRange(0, minOf(SwaglightCommands.MAX_DEVICE_NAME_BYTES, args.size))
+                    .decodeToString()
+                    .trimEnd('\u0000')
+                emitStatus(0x01, 0x01, 0x0D, 0x08, FirmwareStatus.OK)
+            }
+
+            SwaglightCommands.OPCODE_CONFIG_SLEEP -> {
+                val args = if (encrypted) AesPayloadCipher.decrypt(rawArgs) else rawArgs
+                autoSleepEnabled = (args[0].toInt() and 0xFF) != 0
+                autoSleepSeconds = (args[1].toInt() and 0xFF) or ((args[2].toInt() and 0xFF) shl 8)
+                emitStatus(0x01, 0x01, 0x11, 0x0C, FirmwareStatus.OK)
             }
         }
     }

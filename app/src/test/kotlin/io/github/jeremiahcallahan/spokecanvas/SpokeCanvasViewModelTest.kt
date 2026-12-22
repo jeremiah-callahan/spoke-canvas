@@ -2,6 +2,8 @@ package io.github.jeremiahcallahan.spokecanvas
 
 import io.github.jeremiahcallahan.spokecanvas.core.BleServiceUuids
 import io.github.jeremiahcallahan.spokecanvas.core.FakeSwaglightPeripheral
+import io.github.jeremiahcallahan.spokecanvas.core.InMemoryAlbumStore
+import io.github.jeremiahcallahan.spokecanvas.core.InMemoryResourceLabelStore
 import io.github.jeremiahcallahan.spokecanvas.core.InMemoryWheelSlotStore
 import io.github.jeremiahcallahan.spokecanvas.core.ScannedDevice
 import io.github.jeremiahcallahan.spokecanvas.core.WheelSlot
@@ -187,6 +189,83 @@ class SpokeCanvasViewModelTest {
         advanceUntilIdle()
         assertNull(vm.uiState.value.errorMessage)
         assertEquals(1, vm.uiState.value.storedResourceIds.size)
+        vm.onClearedForTest()
+    }
+
+    @Test
+    fun `phase 2 rename, auto-sleep, storage gauge, stored replay, albums, gif speed, and hall fault`() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val peripheral = FakeSwaglightPeripheral(mainVersion = 1, minVersion = 2)
+        val slotStore = InMemoryWheelSlotStore()
+        val albumStore = InMemoryAlbumStore()
+        val labelStore = InMemoryResourceLabelStore()
+        val vm = SpokeCanvasViewModel(
+            transport = peripheral,
+            slotStore = slotStore,
+            albumStore = albumStore,
+            labelStore = labelStore,
+            ioDispatcher = dispatcher,
+            mainDispatcher = dispatcher,
+        )
+
+        vm.pairAndConnect(ScannedDevice("00:15:83:00:00:01", "balight032", -55))
+        advanceUntilIdle()
+
+        // Rename light (CMD 0x0D)
+        vm.renameActiveLight("NightQuad")
+        advanceUntilIdle()
+        assertEquals("NightQuad", peripheral.deviceName)
+        assertEquals("NightQuad", slotStore.loadAll()[WheelSlot.FRONT]?.displayName)
+
+        // Auto-sleep config (CMD 0x11)
+        vm.configureAutoSleep(enabled = true, seconds = 180)
+        advanceUntilIdle()
+        assertTrue(peripheral.autoSleepEnabled)
+        assertEquals(180, peripheral.autoSleepSeconds)
+        assertTrue(vm.uiState.value.autoSleepEnabled)
+        assertEquals(180, vm.uiState.value.autoSleepSeconds)
+
+        // GIF speed (CMD 0x08) on animated preset (pulse_rings base delay 150ms / 2.0 = 75ms)
+        vm.setGifSpeedMultiplier(2.0f)
+        vm.uploadPreset("pulse_rings")
+        advanceUntilIdle()
+        assertEquals(75, peripheral.lastGifGapMs)
+        val uploadedId = vm.uiState.value.storedResourceIds.single()
+        assertEquals("Pulse Rings", vm.uiState.value.storedLabels[uploadedId.hex])
+        assertEquals(1, vm.uiState.value.storageUsage.usedSlots)
+        assertTrue(vm.uiState.value.storageUsage.percentFull > 0)
+
+        // Replay stored item directly without uploading chunks
+        val chunksBeforeReplay = peripheral.receivedChunkCount
+        vm.playStoredItem(uploadedId)
+        advanceUntilIdle()
+        assertEquals(chunksBeforeReplay, peripheral.receivedChunkCount)
+        assertEquals(listOf(uploadedId), peripheral.lastPlayedIds)
+
+        // Local Album / Playlist + Slideshow interval & random order
+        vm.saveAlbum("Commute Mix", listOf("rainbow_spiral", "neon_pinwheel"))
+        val album = vm.uiState.value.albums.single()
+        assertEquals("Commute Mix", album.name)
+
+        vm.setSlideshowIntervalSeconds(5)
+        vm.setSlideshowRandomOrder(true)
+        vm.uploadAndPlayAlbum(album.id)
+        advanceUntilIdle()
+        assertEquals(5000, peripheral.lastPlayIntervalMs)
+        assertEquals(2, peripheral.lastPlayedIds.size)
+
+        // Delete single stored item
+        vm.deleteStoredItem(uploadedId)
+        advanceUntilIdle()
+        assertFalse(uploadedId in vm.uiState.value.storedResourceIds)
+
+        // Hall sensor fault alert (CMD 0x12)
+        peripheral.emitUnsolicitedHallSensorFault()
+        advanceUntilIdle()
+        assertTrue(vm.uiState.value.hallSensorFault)
+        vm.dismissHallFault()
+        assertFalse(vm.uiState.value.hallSensorFault)
+
         vm.onClearedForTest()
     }
 }

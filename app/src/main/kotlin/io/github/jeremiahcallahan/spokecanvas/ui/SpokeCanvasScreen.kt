@@ -23,6 +23,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.BluetoothSearching
+import androidx.compose.material.icons.automirrored.rounded.HelpOutline
 import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.Bluetooth
 import androidx.compose.material.icons.rounded.BluetoothConnected
@@ -85,6 +86,7 @@ import io.github.jeremiahcallahan.spokecanvas.imaging.PresetDescriptor
 import io.github.jeremiahcallahan.spokecanvas.imaging.StarterPresets
 import io.github.jeremiahcallahan.spokecanvas.protocol.DeviceInfo
 import io.github.jeremiahcallahan.spokecanvas.protocol.PairingRingColor
+import io.github.jeremiahcallahan.spokecanvas.protocol.ResourceId
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -106,15 +108,29 @@ fun SpokeCanvasScreen(
     onBrightnessChange: (Int) -> Unit,
     onReverseChange: (Boolean) -> Unit,
     onGammaChange: (Boolean) -> Unit,
+    onSlideshowIntervalChange: (Int) -> Unit,
+    onSlideshowRandomChange: (Boolean) -> Unit,
+    onGifSpeedChange: (Float) -> Unit,
+    onApplyAutoSleep: (Boolean, Int) -> Unit,
+    onRenameLight: (String) -> Unit,
     onFramingChange: (FramingConfig) -> Unit,
     onSelectPreset: (String) -> Unit,
     onUploadSelected: () -> Unit,
     onPickLocalMedia: () -> Unit,
     onCancelUpload: () -> Unit,
+    onPlayStored: (ResourceId) -> Unit,
+    onPlayAllStored: () -> Unit,
+    onDeleteStored: (ResourceId) -> Unit,
     onClearAllStorage: () -> Unit,
+    onSaveAlbum: (String, List<String>) -> Unit,
+    onDeleteAlbum: (String) -> Unit,
+    onPlayAlbum: (String) -> Unit,
+    onMergeAsGif: (String, List<String>) -> Unit,
+    onDismissHallFault: () -> Unit,
     onDismissBanner: () -> Unit,
 ) {
     var showScanSheet by remember { mutableStateOf(false) }
+    var showQuickStartSheet by remember { mutableStateOf(false) }
 
     Scaffold(
         topBar = {
@@ -137,6 +153,12 @@ fun SpokeCanvasScreen(
                     }
                 },
                 actions = {
+                    IconButton(onClick = { showQuickStartSheet = true }) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.HelpOutline,
+                            contentDescription = "Quick-start & About",
+                        )
+                    }
                     IconButton(
                         onClick = {
                             if (hasBlePermissions) {
@@ -170,6 +192,12 @@ fun SpokeCanvasScreen(
             if (!hasBlePermissions) {
                 item {
                     PermissionCard(onRequestBlePermissions = onRequestBlePermissions)
+                }
+            }
+
+            if (state.hallSensorFault) {
+                item {
+                    HallSensorFaultBanner(onDismiss = onDismissHallFault)
                 }
             }
 
@@ -246,6 +274,42 @@ fun SpokeCanvasScreen(
                 )
             }
 
+            if (state.isConnected) {
+                item {
+                    FlashStorageCard(
+                        state = state,
+                        onPlayStored = onPlayStored,
+                        onPlayAllStored = onPlayAllStored,
+                        onDeleteStored = onDeleteStored,
+                        onClearAll = onClearAllStorage,
+                    )
+                }
+            }
+
+            item {
+                PlaybackAndDeviceSettingsCard(
+                    state = state,
+                    onSlideshowIntervalChange = onSlideshowIntervalChange,
+                    onSlideshowRandomChange = onSlideshowRandomChange,
+                    onGifSpeedChange = onGifSpeedChange,
+                    onApplyAutoSleep = onApplyAutoSleep,
+                    onRenameLight = onRenameLight,
+                )
+            }
+
+            item {
+                AlbumsAndMergerCard(
+                    albums = state.albums,
+                    presets = state.presets,
+                    isConnected = state.isConnected,
+                    isUploading = state.isUploading,
+                    onSaveAlbum = onSaveAlbum,
+                    onDeleteAlbum = onDeleteAlbum,
+                    onPlayAlbum = onPlayAlbum,
+                    onMergeAsGif = onMergeAsGif,
+                )
+            }
+
             item {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -308,6 +372,12 @@ fun SpokeCanvasScreen(
                     onPairAndConnect(device)
                 },
             )
+        }
+    }
+
+    if (showQuickStartSheet) {
+        ModalBottomSheet(onDismissRequest = { showQuickStartSheet = false }) {
+            QuickStartSheetContent()
         }
     }
 }

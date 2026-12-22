@@ -1,14 +1,21 @@
 package io.github.jeremiahcallahan.spokecanvas
 
+import io.github.jeremiahcallahan.spokecanvas.core.AlbumStore
 import io.github.jeremiahcallahan.spokecanvas.core.BleError
 import io.github.jeremiahcallahan.spokecanvas.core.BleTransport
 import io.github.jeremiahcallahan.spokecanvas.core.ConnectionState
+import io.github.jeremiahcallahan.spokecanvas.core.InMemoryAlbumStore
+import io.github.jeremiahcallahan.spokecanvas.core.InMemoryResourceLabelStore
 import io.github.jeremiahcallahan.spokecanvas.core.PairedLight
+import io.github.jeremiahcallahan.spokecanvas.core.PlaylistUploadItem
+import io.github.jeremiahcallahan.spokecanvas.core.ResourceLabelStore
 import io.github.jeremiahcallahan.spokecanvas.core.ScanDeviceRanker
 import io.github.jeremiahcallahan.spokecanvas.core.ScannedDevice
 import io.github.jeremiahcallahan.spokecanvas.core.SessionError
 import io.github.jeremiahcallahan.spokecanvas.core.SessionResult
+import io.github.jeremiahcallahan.spokecanvas.core.StorageUsage
 import io.github.jeremiahcallahan.spokecanvas.core.SwaglightSession
+import io.github.jeremiahcallahan.spokecanvas.core.WheelAlbum
 import io.github.jeremiahcallahan.spokecanvas.core.WheelSlot
 import io.github.jeremiahcallahan.spokecanvas.core.WheelSlotStore
 import io.github.jeremiahcallahan.spokecanvas.imaging.DecodedMedia
@@ -19,9 +26,14 @@ import io.github.jeremiahcallahan.spokecanvas.imaging.PolarEncodeOptions
 import io.github.jeremiahcallahan.spokecanvas.imaging.PolarEncoder
 import io.github.jeremiahcallahan.spokecanvas.imaging.PresetDescriptor
 import io.github.jeremiahcallahan.spokecanvas.imaging.StarterPresets
+import io.github.jeremiahcallahan.spokecanvas.imaging.TimedFrame
 import io.github.jeremiahcallahan.spokecanvas.imaging.TimedPolarFrame
+import io.github.jeremiahcallahan.spokecanvas.protocol.DeviceInfo
 import io.github.jeremiahcallahan.spokecanvas.protocol.ResourceId
 import io.github.jeremiahcallahan.spokecanvas.protocol.ResourceType
+import io.github.jeremiahcallahan.spokecanvas.protocol.SwaglightCommands
+import io.github.jeremiahcallahan.spokecanvas.protocol.UnsolicitedEvent
+import kotlin.random.Random
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -51,16 +63,25 @@ data class SpokeCanvasUiState(
     val hubOffset: Int = PolarEncoder.DEFAULT_HUB_OFFSET,
     val regCovNum: Int = PolarEncoder.QUARTER_SLICES,
     val remainingCapacity: Int = 0,
+    val storageUsage: StorageUsage = StorageUsage.from(0, 0, 0),
     val batteryMv: Int = 0,
     val batteryPercent: Int = 0,
     val isSleeping: Boolean = false,
+    val autoSleepEnabled: Boolean = false,
+    val autoSleepSeconds: Int = 180,
+    val hallSensorFault: Boolean = false,
     val storedResourceIds: List<ResourceId> = emptyList(),
+    val storedLabels: Map<String, String> = emptyMap(),
     val maxFrameCount: Int = 20,
     val brightnessPercent: Int = 100,
     val reverseDisplay: Boolean = false,
     val gammaEnabled: Boolean = true,
+    val slideshowIntervalSeconds: Int = 3,
+    val slideshowRandomOrder: Boolean = false,
+    val gifSpeedMultiplier: Float = 1.0f,
     val framing: FramingConfig = FramingConfig(),
     val presets: List<PresetDescriptor> = StarterPresets.all(),
+    val albums: List<WheelAlbum> = emptyList(),
     val selectedPresetId: String? = "rainbow_spiral",
     val selectedLabel: String = "Rainbow Spiral",
     val isImportedPreview: Boolean = false,
@@ -75,24 +96,35 @@ data class SpokeCanvasUiState(
 
 /**
  * Pure-Kotlin state holder driving the unified Jetpack Compose UI (GEMINI.md §5).
- * Generates live wire-accurate POV previews directly through `:imaging`'s pack/decode pipeline.
  */
 class SpokeCanvasViewModel(
     private val transport: BleTransport,
     private val slotStore: WheelSlotStore,
+    private val albumStore: AlbumStore = InMemoryAlbumStore(),
+    private val labelStore: ResourceLabelStore = InMemoryResourceLabelStore(),
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.Default,
     mainDispatcher: CoroutineDispatcher = Dispatchers.Main.immediate,
+    random: Random = Random.Default,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + mainDispatcher)
-    private val session = SwaglightSession(transport = transport, dispatcher = ioDispatcher)
+    private val session = SwaglightSession(
+        transport = transport,
+        dispatcher = ioDispatcher,
+        random = random,
+    )
 
     private val rawScanned = LinkedHashMap<String, ScannedDevice>()
     private var scanJob: Job? = null
     private var uploadJob: Job? = null
     private var importedMediaSource: DecodedMedia? = null
+    private var maxObservedCapacity: Int = 0
 
     private val _uiState = MutableStateFlow(
-        SpokeCanvasUiState(pairedLights = slotStore.loadAll()),
+        SpokeCanvasUiState(
+            pairedLights = slotStore.loadAll(),
+            albums = albumStore.loadAll(),
+            storedLabels = labelStore.loadAll(),
+        ),
     )
     val uiState: StateFlow<SpokeCanvasUiState> = _uiState.asStateFlow()
 
@@ -102,46 +134,72 @@ class SpokeCanvasViewModel(
             session.state.collect { conn ->
                 _uiState.update { cur ->
                     when (conn) {
-                        is ConnectionState.Disconnected -> cur.copy(
-                            isConnecting = false,
-                            isConnected = false,
-                            connectedAddress = null,
-                            modelLabel = "",
-                            firmwareLabel = "",
-                            batteryMv = 0,
-                            batteryPercent = 0,
-                            isSleeping = false,
-                            remainingCapacity = 0,
-                            storedResourceIds = emptyList(),
-                        )
+                        is ConnectionState.Disconnected -> {
+                            maxObservedCapacity = 0
+                            cur.copy(
+                                isConnecting = false,
+                                isConnected = false,
+                                connectedAddress = null,
+                                modelLabel = "",
+                                firmwareLabel = "",
+                                batteryMv = 0,
+                                batteryPercent = 0,
+                                isSleeping = false,
+                                remainingCapacity = 0,
+                                storageUsage = StorageUsage.from(0, 0, 0),
+                                storedResourceIds = emptyList(),
+                                hallSensorFault = false,
+                            )
+                        }
                         is ConnectionState.Connecting -> cur.copy(
                             isConnecting = true,
                             isConnected = false,
                             connectedAddress = conn.address,
                             errorMessage = null,
                         )
-                        is ConnectionState.Connected -> cur.copy(
-                            isConnecting = false,
-                            isConnected = true,
-                            connectedAddress = conn.address,
-                            modelLabel = conn.init.modelLabel,
-                            firmwareLabel = buildString {
-                                append("v${conn.init.mainVersion}.${conn.init.minVersion}")
-                                append(if (conn.init.requiresEncryption) " · AES" else " · Plain")
-                            },
-                            maxPdu = conn.init.maxPdu,
-                            ledCount = conn.deviceInfo.ledNumPerLightBar.takeIf { it in 1..64 }
-                                ?: PolarEncoder.QUAD_LED_COUNT,
-                            hubOffset = conn.deviceInfo.firstLedOffsetCenter.coerceAtLeast(0),
-                            regCovNum = conn.deviceInfo.regCovNum,
-                            remainingCapacity = conn.deviceInfo.remainingCapacity,
-                            batteryMv = conn.deviceInfo.batteryMv,
-                            batteryPercent = conn.deviceInfo.batteryPercent,
-                            isSleeping = conn.deviceInfo.isSleeping,
-                            storedResourceIds = conn.deviceInfo.storedResourceIds,
-                            maxFrameCount = conn.deviceInfo.maxFrameCount.coerceAtLeast(1),
-                        )
+                        is ConnectionState.Connected -> {
+                            val info = conn.deviceInfo
+                            val baselineCap = if (info.storedResourceIds.isEmpty()) {
+                                info.remainingCapacity
+                            } else {
+                                maxOf(maxObservedCapacity, info.remainingCapacity + info.storedResourceIds.size)
+                            }
+                            maxObservedCapacity = maxOf(maxObservedCapacity, baselineCap)
+                            cur.copy(
+                                isConnecting = false,
+                                isConnected = true,
+                                connectedAddress = conn.address,
+                                modelLabel = conn.init.modelLabel,
+                                firmwareLabel = buildString {
+                                    append("v${conn.init.mainVersion}.${conn.init.minVersion}")
+                                    append(if (conn.init.requiresEncryption) " · AES" else " · Plain")
+                                },
+                                maxPdu = conn.init.maxPdu,
+                                ledCount = info.ledNumPerLightBar.takeIf { it in 1..64 }
+                                    ?: PolarEncoder.QUAD_LED_COUNT,
+                                hubOffset = info.firstLedOffsetCenter.coerceAtLeast(0),
+                                regCovNum = info.regCovNum,
+                                remainingCapacity = info.remainingCapacity,
+                                storageUsage = StorageUsage.from(
+                                    usedSlots = info.storedResourceIds.size,
+                                    remainingCapacity = info.remainingCapacity,
+                                    maxObservedCapacity = maxObservedCapacity,
+                                ),
+                                batteryMv = info.batteryMv,
+                                batteryPercent = info.batteryPercent,
+                                isSleeping = info.isSleeping,
+                                storedResourceIds = info.storedResourceIds,
+                                maxFrameCount = info.maxFrameCount.coerceAtLeast(1),
+                            )
+                        }
                     }
+                }
+            }
+        }
+        scope.launch {
+            session.events.collect { event ->
+                if (event is UnsolicitedEvent.HallSensorFault) {
+                    _uiState.update { it.copy(hallSensorFault = true) }
                 }
             }
         }
@@ -220,6 +278,33 @@ class SpokeCanvasViewModel(
         }
     }
 
+    fun renameActiveLight(newName: String) {
+        val cleaned = newName.trim().take(SwaglightCommands.MAX_DEVICE_NAME_BYTES)
+        if (cleaned.isEmpty()) {
+            _uiState.update { it.copy(errorMessage = "Device name cannot be blank") }
+            return
+        }
+        scope.launch {
+            when (val res = session.renameDevice(cleaned)) {
+                is SessionResult.Success -> {
+                    val slot = _uiState.value.activeSlot
+                    val existing = _uiState.value.pairedLights[slot]
+                    if (existing != null) {
+                        slotStore.save(existing.copy(displayName = cleaned))
+                    }
+                    _uiState.update {
+                        it.copy(
+                            pairedLights = slotStore.loadAll(),
+                            statusMessage = "Renamed light to $cleaned",
+                            errorMessage = null,
+                        )
+                    }
+                }
+                is SessionResult.Failure -> reportSessionError(res.error)
+            }
+        }
+    }
+
     fun toggleSleep() {
         val targetSleep = !_uiState.value.isSleeping
         scope.launch {
@@ -227,6 +312,23 @@ class SpokeCanvasViewModel(
                 is SessionResult.Success -> _uiState.update {
                     it.copy(
                         statusMessage = if (targetSleep) "Light put to sleep" else "Light awakened",
+                        errorMessage = null,
+                    )
+                }
+                is SessionResult.Failure -> reportSessionError(res.error)
+            }
+        }
+    }
+
+    fun configureAutoSleep(enabled: Boolean, seconds: Int) {
+        val clamped = seconds.coerceIn(30, 3600)
+        scope.launch {
+            when (val res = session.configAutoSleep(enable = enabled, sleepSeconds = clamped)) {
+                is SessionResult.Success -> _uiState.update {
+                    it.copy(
+                        autoSleepEnabled = enabled,
+                        autoSleepSeconds = clamped,
+                        statusMessage = if (enabled) "Auto-sleep set to ${clamped}s" else "Auto-sleep disabled",
                         errorMessage = null,
                     )
                 }
@@ -252,6 +354,18 @@ class SpokeCanvasViewModel(
         if (_uiState.value.gammaEnabled == enabled) return
         _uiState.update { it.copy(gammaEnabled = enabled) }
         rebuildLivePreview()
+    }
+
+    fun setSlideshowIntervalSeconds(seconds: Int) {
+        _uiState.update { it.copy(slideshowIntervalSeconds = seconds.coerceIn(1, 60)) }
+    }
+
+    fun setSlideshowRandomOrder(randomize: Boolean) {
+        _uiState.update { it.copy(slideshowRandomOrder = randomize) }
+    }
+
+    fun setGifSpeedMultiplier(multiplier: Float) {
+        _uiState.update { it.copy(gifSpeedMultiplier = multiplier.coerceIn(0.25f, 4.0f)) }
     }
 
     fun updateFraming(framing: FramingConfig) {
@@ -294,6 +408,25 @@ class SpokeCanvasViewModel(
         rebuildLivePreview()
     }
 
+    /**
+     * Merges 2..8 built-in patterns into a single animated multi-frame GIF preview (Feature #22).
+     */
+    fun mergePresetsAsGifAndPreview(name: String, presetIds: List<String>, frameDelayMs: Int = 500) {
+        val picked = presetIds.distinct().take(WheelAlbum.MAX_ITEMS)
+        if (picked.size < 2) {
+            _uiState.update { it.copy(errorMessage = "Select at least 2 patterns to merge into a GIF") }
+            return
+        }
+        val mergedFrames = picked.map { id ->
+            val firstImg = StarterPresets.render(id).frames.first().image
+            TimedFrame(image = firstImg, delayMs = frameDelayMs)
+        }
+        selectImportedMediaForPreview(
+            label = name.trim().ifBlank { "Merged GIF" },
+            media = DecodedMedia(frames = mergedFrames, isAnimated = true),
+        )
+    }
+
     fun uploadSelectedPreview() {
         val state = _uiState.value
         val presetId = state.selectedPresetId
@@ -314,20 +447,8 @@ class SpokeCanvasViewModel(
         }
         val descriptor = StarterPresets.all().firstOrNull { it.id == presetId }
         val label = descriptor?.title ?: presetId
-        val polarMedia = StarterPresets.renderPolar(
-            presetId = presetId,
-            brightnessPercent = state.brightnessPercent,
-            ledCount = state.ledCount,
-            hubOffset = state.hubOffset,
-            gamma = if (state.gammaEnabled) 2.2 else 1.0,
-        )
-        val encodedFrames = polarMedia.frames.take(state.maxFrameCount).map { timed ->
-            EncodedFrame(
-                bytes = PolarEncoder.pack(timed.frame, reverse = state.reverseDisplay),
-                delayMs = timed.delayMs,
-            )
-        }
-        launchEncodedUpload(label = label, encodedFrames = encodedFrames)
+        val item = buildPresetUploadItem(presetId, state)
+        launchPlaylistUpload(label = label, items = listOf(item to label))
     }
 
     fun uploadImportedMedia(label: String, media: DecodedMedia) {
@@ -349,7 +470,93 @@ class SpokeCanvasViewModel(
                 is ImagingResult.Success -> encodedFrames.add(EncodedFrame(enc.value, delayMs = frame.delayMs))
             }
         }
-        launchEncodedUpload(label = label, encodedFrames = encodedFrames)
+        val resId = hashFrames(encodedFrames)
+        val type = if (encodedFrames.size > 1) ResourceType.GIF else ResourceType.STILL
+        val item = PlaylistUploadItem(
+            resourceId = resId,
+            type = type,
+            frames = encodedFrames,
+            gifSpeedMultiplier = state.gifSpeedMultiplier,
+        )
+        launchPlaylistUpload(label = label, items = listOf(item to label))
+    }
+
+    fun saveAlbum(name: String, presetIds: List<String>) {
+        val cleanIds = presetIds.distinct().take(WheelAlbum.MAX_ITEMS)
+        if (cleanIds.isEmpty()) {
+            _uiState.update { it.copy(errorMessage = "Pick at least 1 pattern for the playlist") }
+            return
+        }
+        val id = "album_${name.lowercase().replace(Regex("[^a-z0-9]+"), "_")}_${cleanIds.size}"
+        val album = WheelAlbum.create(id = id, name = name, presetIds = cleanIds)
+        albumStore.save(album)
+        _uiState.update {
+            it.copy(
+                albums = albumStore.loadAll(),
+                statusMessage = "Saved playlist \"${album.name}\"",
+                errorMessage = null,
+            )
+        }
+    }
+
+    fun deleteAlbum(albumId: String) {
+        albumStore.delete(albumId)
+        _uiState.update { it.copy(albums = albumStore.loadAll(), statusMessage = "Deleted playlist") }
+    }
+
+    fun uploadAndPlayAlbum(albumId: String) {
+        val state = _uiState.value
+        if (!state.isConnected) {
+            _uiState.update { it.copy(errorMessage = "Connect a wheel light first") }
+            return
+        }
+        val album = state.albums.firstOrNull { it.id == albumId } ?: return
+        val itemsWithLabels = album.presetIds.map { presetId ->
+            val title = StarterPresets.all().firstOrNull { it.id == presetId }?.title ?: presetId
+            buildPresetUploadItem(presetId, state) to title
+        }
+        launchPlaylistUpload(label = album.name, items = itemsWithLabels)
+    }
+
+    fun playStoredItem(resourceId: ResourceId) {
+        val state = _uiState.value
+        scope.launch {
+            when (
+                val res = session.playStoredResources(
+                    resourceIds = listOf(resourceId),
+                    intervalMs = state.slideshowIntervalSeconds * 1000,
+                    randomize = false,
+                )
+            ) {
+                is SessionResult.Success -> {
+                    val title = state.storedLabels[resourceId.hex] ?: resourceId.hex.take(8)
+                    _uiState.update { it.copy(statusMessage = "Playing cached \"$title\"", errorMessage = null) }
+                }
+                is SessionResult.Failure -> reportSessionError(res.error)
+            }
+        }
+    }
+
+    fun playAllStoredItems() {
+        val state = _uiState.value
+        if (state.storedResourceIds.isEmpty()) return
+        scope.launch {
+            when (
+                val res = session.playStoredResources(
+                    resourceIds = state.storedResourceIds,
+                    intervalMs = state.slideshowIntervalSeconds * 1000,
+                    randomize = state.slideshowRandomOrder,
+                )
+            ) {
+                is SessionResult.Success -> _uiState.update {
+                    it.copy(
+                        statusMessage = "Playing ${state.storedResourceIds.size} cached items (${state.slideshowIntervalSeconds}s)",
+                        errorMessage = null,
+                    )
+                }
+                is SessionResult.Failure -> reportSessionError(res.error)
+            }
+        }
     }
 
     fun cancelUpload() {
@@ -383,6 +590,10 @@ class SpokeCanvasViewModel(
         }
     }
 
+    fun dismissHallFault() {
+        _uiState.update { it.copy(hallSensorFault = false) }
+    }
+
     fun dismissBanner() {
         _uiState.update { it.copy(errorMessage = null, statusMessage = null) }
     }
@@ -395,8 +606,45 @@ class SpokeCanvasViewModel(
         scope.cancel()
     }
 
-    private fun launchEncodedUpload(label: String, encodedFrames: List<EncodedFrame>) {
+    private fun buildPresetUploadItem(presetId: String, state: SpokeCanvasUiState): PlaylistUploadItem {
+        val polarMedia = StarterPresets.renderPolar(
+            presetId = presetId,
+            brightnessPercent = state.brightnessPercent,
+            ledCount = state.ledCount,
+            hubOffset = state.hubOffset,
+            gamma = if (state.gammaEnabled) 2.2 else 1.0,
+        )
+        val encodedFrames = polarMedia.frames.take(state.maxFrameCount).map { timed ->
+            EncodedFrame(
+                bytes = PolarEncoder.pack(timed.frame, reverse = state.reverseDisplay),
+                delayMs = timed.delayMs,
+            )
+        }
+        return PlaylistUploadItem(
+            resourceId = hashFrames(encodedFrames),
+            type = if (encodedFrames.size > 1) ResourceType.GIF else ResourceType.STILL,
+            frames = encodedFrames,
+            gifSpeedMultiplier = state.gifSpeedMultiplier,
+        )
+    }
+
+    private fun hashFrames(frames: List<EncodedFrame>): ResourceId {
+        val totalBytes = frames.sumOf { it.bytes.size }
+        val hashInput = ByteArray(totalBytes)
+        var pos = 0
+        for (f in frames) {
+            f.bytes.copyInto(hashInput, destinationOffset = pos)
+            pos += f.bytes.size
+        }
+        return ResourceId.fromSha256(hashInput)
+    }
+
+    private fun launchPlaylistUpload(label: String, items: List<Pair<PlaylistUploadItem, String>>) {
         uploadJob?.cancel()
+        val state = _uiState.value
+        val intervalMs = state.slideshowIntervalSeconds * 1000
+        val randomize = state.slideshowRandomOrder
+
         uploadJob = scope.launch {
             _uiState.update {
                 it.copy(
@@ -409,33 +657,29 @@ class SpokeCanvasViewModel(
                 )
             }
             try {
-                val totalBytes = encodedFrames.sumOf { it.bytes.size }
-                val hashInput = ByteArray(totalBytes)
-                var pos = 0
-                for (f in encodedFrames) {
-                    f.bytes.copyInto(hashInput, destinationOffset = pos)
-                    pos += f.bytes.size
-                }
-                val resId = ResourceId.fromSha256(hashInput)
-                val type = if (encodedFrames.size > 1) ResourceType.GIF else ResourceType.STILL
-
-                val result = session.uploadAndPlay(
-                    resourceId = resId,
-                    type = type,
-                    frames = encodedFrames,
+                val result = session.uploadPlaylistAndPlay(
+                    items = items.map { it.first },
+                    intervalMs = intervalMs,
+                    randomize = randomize,
                     onProgress = { progress ->
                         _uiState.update { it.copy(uploadProgress = progress) }
                     },
                 )
                 when (result) {
-                    is SessionResult.Success -> _uiState.update {
-                        it.copy(
-                            isUploading = false,
-                            uploadProgress = 1f,
-                            statusMessage = "Playing $label on wheel",
-                            errorMessage = null,
-                            showFlashFullHint = false,
-                        )
+                    is SessionResult.Success -> {
+                        for ((item, itemLabel) in items) {
+                            labelStore.saveLabel(item.resourceId, itemLabel)
+                        }
+                        _uiState.update {
+                            it.copy(
+                                isUploading = false,
+                                uploadProgress = 1f,
+                                storedLabels = labelStore.loadAll(),
+                                statusMessage = "Playing $label on wheel",
+                                errorMessage = null,
+                                showFlashFullHint = false,
+                            )
+                        }
                     }
                     is SessionResult.Failure -> {
                         _uiState.update { it.copy(isUploading = false) }
@@ -450,10 +694,6 @@ class SpokeCanvasViewModel(
         }
     }
 
-    /**
-     * Rebuilds the live POV simulator frames directly from the wire-encoded bytes (`pack -> decode`)
-     * so what spins on screen is a bit-exact simulation of the Quad's LEDs (I-01).
-     */
     private fun rebuildLivePreview() {
         val state = _uiState.value
         val gamma = if (state.gammaEnabled) 2.2 else 1.0
@@ -482,14 +722,13 @@ class SpokeCanvasViewModel(
             else -> emptyList()
         }
 
-        // Round-trip through pack() -> decode() so preview reflects exact wire bits (including reverse)
         val wireDecoded = rawPolarFrames.mapNotNull { timed ->
             val packed = PolarEncoder.pack(timed.frame, reverse = state.reverseDisplay)
             val decoded = PolarEncoder.decode(
                 bytes = packed,
                 ledCount = state.ledCount,
                 hubOffset = state.hubOffset,
-                reverse = false, // display as physically seen on wheel
+                reverse = false,
             )
             if (decoded is ImagingResult.Success) {
                 TimedPolarFrame(decoded.value, timed.delayMs)
