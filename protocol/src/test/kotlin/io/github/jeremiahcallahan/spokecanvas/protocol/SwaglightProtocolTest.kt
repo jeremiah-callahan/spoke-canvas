@@ -208,7 +208,7 @@ class SwaglightProtocolTest {
     }
 
     @Test
-    fun `parseUnsolicitedEvent detects anti-theft alarm, hall speed, and hall fault`() {
+    fun `parseUnsolicitedEvent detects anti-theft alarm, hall speed, binary speed fallback, and hall fault`() {
         val alarm = (FrameCodec.decode(FrameCodec.encode(hexToBytes("01010F0001"))) as ProtocolResult.Success).value
         assertEquals(UnsolicitedEvent.AntiTheftAlarm, SwaglightParsers.parseUnsolicitedEvent(alarm))
 
@@ -216,8 +216,14 @@ class SwaglightProtocolTest {
         val speed = (FrameCodec.decode(FrameCodec.encode(hexToBytes("01011000") + speedBytes)) as ProtocolResult.Success).value
         assertEquals(UnsolicitedEvent.SpeedTelemetry("24.5"), SwaglightParsers.parseUnsolicitedEvent(speed))
 
+        // Non-printable binary payload falls back to hex string instead of garbled UTF-8
+        val binarySpeed = (FrameCodec.decode(FrameCodec.encode(hexToBytes("0101100001FE"))) as ProtocolResult.Success).value
+        assertEquals(UnsolicitedEvent.SpeedTelemetry("0x01FE"), SwaglightParsers.parseUnsolicitedEvent(binarySpeed))
+
         val fault = (FrameCodec.decode(FrameCodec.encode(hexToBytes("0101120001"))) as ProtocolResult.Success).value
         assertEquals(UnsolicitedEvent.HallSensorFault, SwaglightParsers.parseUnsolicitedEvent(fault))
+
+        assertEquals(200, SwaglightCommands.MIN_GIF_PLAY_GAP_MS)
     }
 
     @Test

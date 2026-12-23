@@ -26,6 +26,7 @@ object SwaglightCommands {
     const val MAX_CHUNK_BYTES: Int = 1000
     const val DEFAULT_FORMAT_TYPE: Int = 0x1F
     const val MAX_DEVICE_NAME_BYTES: Int = 25
+    const val MIN_GIF_PLAY_GAP_MS: Int = 200
 
     private val HDR_INIT = byteArrayOf(0x01, 0x01, 0x01, 0x01)
     private val HDR_GET_INFO = byteArrayOf(0x01, 0x02, 0x02, 0x02)
@@ -259,10 +260,23 @@ object SwaglightParsers {
     fun parseUnsolicitedEvent(frame: ProtocolFrame): UnsolicitedEvent? = when (frame.opcode) {
         SwaglightCommands.OPCODE_ALERT -> UnsolicitedEvent.AntiTheftAlarm
         SwaglightCommands.OPCODE_SPEED_INFO -> {
-            val text = if (frame.payload.size > 4) {
-                frame.payload.copyOfRange(4, frame.payload.size).decodeToString().trim('\u0000', ' ')
+            val raw = if (frame.payload.size > 4) {
+                frame.payload.copyOfRange(4, frame.payload.size)
             } else {
-                ""
+                ByteArray(0)
+            }
+            val trimmed = raw
+                .dropWhile { it == 0x00.toByte() || it == 0x20.toByte() }
+                .dropLastWhile { it == 0x00.toByte() || it == 0x20.toByte() }
+                .toByteArray()
+            val isPrintableAscii = trimmed.isNotEmpty() && trimmed.all { b ->
+                val c = b.toInt() and 0xFF
+                c in 0x20..0x7E
+            }
+            val text = when {
+                trimmed.isEmpty() -> ""
+                isPrintableAscii -> trimmed.decodeToString()
+                else -> "0x${raw.toHex()}"
             }
             UnsolicitedEvent.SpeedTelemetry(text)
         }

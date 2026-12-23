@@ -29,10 +29,13 @@ import io.github.jeremiahcallahan.spokecanvas.imaging.StarterPresets
 import io.github.jeremiahcallahan.spokecanvas.imaging.TimedFrame
 import io.github.jeremiahcallahan.spokecanvas.imaging.TimedPolarFrame
 import io.github.jeremiahcallahan.spokecanvas.protocol.DeviceInfo
+import io.github.jeremiahcallahan.spokecanvas.protocol.FrameCodec
+import io.github.jeremiahcallahan.spokecanvas.protocol.ProtocolResult
 import io.github.jeremiahcallahan.spokecanvas.protocol.ResourceId
 import io.github.jeremiahcallahan.spokecanvas.protocol.ResourceType
 import io.github.jeremiahcallahan.spokecanvas.protocol.SwaglightCommands
 import io.github.jeremiahcallahan.spokecanvas.protocol.UnsolicitedEvent
+import io.github.jeremiahcallahan.spokecanvas.protocol.toHex
 import kotlin.random.Random
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
@@ -47,6 +50,13 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+
+data class RawRxLogEntry(
+    val index: Int,
+    val hex: String,
+    val ascii: String,
+    val summary: String,
+)
 
 data class SpokeCanvasUiState(
     val activeSlot: WheelSlot = WheelSlot.FRONT,
@@ -75,6 +85,7 @@ data class SpokeCanvasUiState(
     val hallPulseCount: Int = 0,
     val lastSpeedRaw: String? = null,
     val lastSpeedNumeric: Float? = null,
+    val recentRawRxPackets: List<RawRxLogEntry> = emptyList(),
     val storedResourceIds: List<ResourceId> = emptyList(),
     val storedLabels: Map<String, String> = emptyMap(),
     val maxFrameCount: Int = 20,
@@ -94,6 +105,8 @@ data class SpokeCanvasUiState(
     val isUploading: Boolean = false,
     val uploadProgress: Float = 0f,
     val activeUploadLabel: String? = null,
+    val activeUploadDetail: String? = null,
+    val lastDisconnectReason: String? = null,
     val showFlashFullHint: Boolean = false,
     val statusMessage: String? = null,
     val errorMessage: String? = null,
@@ -122,6 +135,9 @@ class SpokeCanvasViewModel(
     private var scanJob: Job? = null
     private var uploadJob: Job? = null
     private var hallMonitorJob: Job? = null
+    private var rawRxJob: Job? = null
+    private var rawRxCounter: Int = 0
+    private var userInitiatedDisconnect: Boolean = false
     private var importedMediaSource: DecodedMedia? = null
     private var maxObservedCapacity: Int = 0
 
@@ -142,6 +158,17 @@ class SpokeCanvasViewModel(
                     when (conn) {
                         is ConnectionState.Disconnected -> {
                             maxObservedCapacity = 0
+                            val reason = session.lastDisconnectReason.value
+                            val stage = session.activeTransferDetail.value
+                            val unexpectedDropMessage = if (cur.isConnected && !userInitiatedDisconnect && reason != null) {
+                                if (cur.isUploading && stage != null) {
+                                    "Upload interrupted ($stage): $reason"
+                                } else {
+                                    "Disconnected from wheel light: $reason"
+                                }
+                            } else {
+                                null
+                            }
                             cur.copy(
                                 isConnecting = false,
                                 isConnected = false,
@@ -158,14 +185,23 @@ class SpokeCanvasViewModel(
                                 hallPulseCount = 0,
                                 lastSpeedRaw = null,
                                 lastSpeedNumeric = null,
+                                recentRawRxPackets = emptyList(),
+                                isUploading = false,
+                                activeUploadDetail = null,
+                                lastDisconnectReason = reason,
+                                errorMessage = cur.errorMessage ?: unexpectedDropMessage,
                             )
                         }
-                        is ConnectionState.Connecting -> cur.copy(
-                            isConnecting = true,
-                            isConnected = false,
-                            connectedAddress = conn.address,
-                            errorMessage = null,
-                        )
+                        is ConnectionState.Connecting -> {
+                            userInitiatedDisconnect = false
+                            cur.copy(
+                                isConnecting = true,
+                                isConnected = false,
+                                connectedAddress = conn.address,
+                                lastDisconnectReason = null,
+                                errorMessage = null,
+                            )
+                        }
                         is ConnectionState.Connected -> {
                             val info = conn.deviceInfo
                             val baselineCap = if (info.storedResourceIds.isEmpty()) {
@@ -210,6 +246,11 @@ class SpokeCanvasViewModel(
                 if (event is UnsolicitedEvent.HallSensorFault) {
                     _uiState.update { it.copy(hallSensorFault = true) }
                 }
+            }
+        }
+        scope.launch {
+            session.activeTransferDetail.collect { detail ->
+                _uiState.update { it.copy(activeUploadDetail = detail) }
             }
         }
     }
@@ -265,10 +306,18 @@ class SpokeCanvasViewModel(
     }
 
     fun disconnect() {
+        userInitiatedDisconnect = true
         uploadJob?.cancel()
         scope.launch {
             session.disconnect()
-            _uiState.update { it.copy(isUploading = false, statusMessage = "Disconnected") }
+            _uiState.update {
+                it.copy(
+                    isUploading = false,
+                    activeUploadDetail = null,
+                    lastDisconnectReason = null,
+                    statusMessage = "Disconnected",
+                )
+            }
         }
     }
 
@@ -612,6 +661,8 @@ class SpokeCanvasViewModel(
         if (!active) {
             hallMonitorJob?.cancel()
             hallMonitorJob = null
+            rawRxJob?.cancel()
+            rawRxJob = null
             _uiState.update { it.copy(isHallMonitorActive = false) }
             return
         }
@@ -635,15 +686,27 @@ class SpokeCanvasViewModel(
                 }
             }
         }
+        rawRxJob = scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            transport.incomingPackets.collect { packet ->
+                rawRxCounter++
+                val entry = formatRawRxPacket(rawRxCounter, packet)
+                _uiState.update { cur ->
+                    val updated = (listOf(entry) + cur.recentRawRxPackets).take(MAX_RAW_RX_LOG)
+                    cur.copy(recentRawRxPackets = updated)
+                }
+            }
+        }
     }
 
     fun resetHallMonitor() {
+        rawRxCounter = 0
         _uiState.update {
             it.copy(
                 hallPulseCount = 0,
                 lastSpeedRaw = null,
                 lastSpeedNumeric = null,
                 hallSensorFault = false,
+                recentRawRxPackets = emptyList(),
             )
         }
     }
@@ -821,10 +884,28 @@ class SpokeCanvasViewModel(
 
     private fun reportSessionError(error: SessionError) {
         val flashFull = error == SessionError.FlashFull
+        val stage = session.activeTransferDetail.value
+        val reason = session.lastDisconnectReason.value
         val message = when (error) {
             SessionError.FlashFull -> "Light storage is full (CMD 0x06). Clear storage and try again."
-            SessionError.Disconnected -> "Disconnected from wheel light."
-            SessionError.Timeout -> "Light did not respond in time."
+            SessionError.Disconnected -> buildString {
+                if (stage != null) {
+                    append("Upload interrupted ($stage)")
+                } else {
+                    append("Disconnected from wheel light")
+                }
+                if (reason != null) {
+                    append(": ")
+                    append(reason)
+                } else {
+                    append(".")
+                }
+            }
+            SessionError.Timeout -> if (stage != null) {
+                "Light did not respond in time ($stage)."
+            } else {
+                "Light did not respond in time."
+            }
             SessionError.NotConnected -> "No wheel light connected."
             SessionError.Cancelled -> "Operation cancelled."
             is SessionError.Firmware -> "Light returned error: ${error.status.name}"
@@ -834,11 +915,40 @@ class SpokeCanvasViewModel(
                 BleError.MissingPermissions -> "Bluetooth permissions are required."
                 is BleError.UnsupportedDevice -> ble.reason
                 is BleError.ConnectionFailed -> "Connection failed: ${ble.reason}"
-                BleError.Disconnected -> "Bluetooth connection lost."
+                BleError.Disconnected -> reason?.let { "Bluetooth connection lost: $it" }
+                    ?: "Bluetooth connection lost."
                 is BleError.WriteFailed -> "BLE write failed: ${ble.reason}"
                 BleError.Timeout -> "Bluetooth operation timed out."
             }
         }
-        _uiState.update { it.copy(errorMessage = message, showFlashFullHint = flashFull) }
+        _uiState.update {
+            it.copy(
+                errorMessage = message,
+                lastDisconnectReason = reason ?: it.lastDisconnectReason,
+                showFlashFullHint = flashFull,
+            )
+        }
+    }
+
+    private fun formatRawRxPacket(index: Int, packet: ByteArray): RawRxLogEntry {
+        val hex = packet.toHex().chunked(2).joinToString(" ")
+        val ascii = buildString(packet.size) {
+            for (b in packet) {
+                val c = b.toInt() and 0xFF
+                append(if (c in 0x20..0x7E) c.toChar() else '.')
+            }
+        }
+        val summary = when (val decoded = FrameCodec.decode(packet)) {
+            is ProtocolResult.Success -> {
+                val op = decoded.value.opcode.toString(16).uppercase().padStart(2, '0')
+                "Frame 0x$op (${packet.size} B)"
+            }
+            is ProtocolResult.Failure -> "Raw ${packet.size} B"
+        }
+        return RawRxLogEntry(index = index, hex = hex, ascii = ascii, summary = summary)
+    }
+
+    private companion object {
+        const val MAX_RAW_RX_LOG: Int = 25
     }
 }

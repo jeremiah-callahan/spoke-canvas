@@ -26,6 +26,7 @@ import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.PowerSettingsNew
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Sensors
 import androidx.compose.material.icons.rounded.Storage
@@ -62,6 +63,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -559,6 +561,7 @@ fun HallAlignmentPage(
     state: SpokeCanvasUiState,
     onSetMonitorActive: (Boolean) -> Unit,
     onResetCounter: () -> Unit,
+    onWakeLight: () -> Unit,
     onBack: () -> Unit,
 ) {
     DisposableEffect(Unit) {
@@ -594,13 +597,13 @@ fun HallAlignmentPage(
         ) {
             val statusColor = when {
                 !state.isConnected -> MaterialTheme.colorScheme.surfaceVariant
-                state.hallSensorFault -> MaterialTheme.colorScheme.errorContainer
+                state.hallSensorFault || state.isSleeping -> MaterialTheme.colorScheme.errorContainer
                 state.hallPulseCount > 0 -> MaterialTheme.colorScheme.primaryContainer
                 else -> MaterialTheme.colorScheme.surfaceVariant
             }
             val statusContentColor = when {
                 !state.isConnected -> MaterialTheme.colorScheme.onSurfaceVariant
-                state.hallSensorFault -> MaterialTheme.colorScheme.onErrorContainer
+                state.hallSensorFault || state.isSleeping -> MaterialTheme.colorScheme.onErrorContainer
                 state.hallPulseCount > 0 -> MaterialTheme.colorScheme.onPrimaryContainer
                 else -> MaterialTheme.colorScheme.onSurface
             }
@@ -618,7 +621,7 @@ fun HallAlignmentPage(
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         Icon(
                             imageVector = when {
-                                state.hallSensorFault -> Icons.Rounded.Warning
+                                state.hallSensorFault || state.isSleeping -> Icons.Rounded.Warning
                                 state.hallPulseCount > 0 -> Icons.Rounded.CheckCircle
                                 else -> Icons.Rounded.Sensors
                             },
@@ -629,16 +632,32 @@ fun HallAlignmentPage(
                         Column(modifier = Modifier.weight(1f)) {
                             val title = when {
                                 !state.isConnected -> "Light Disconnected"
+                                state.isSleeping -> "Light Is Asleep"
                                 state.hallSensorFault -> "Hall Sensor Fault (CMD 0x12)"
                                 state.hallPulseCount > 0 -> "Magnet Signal Detected"
                                 else -> "Listening for Magnet Pass…"
                             }
                             Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = statusContentColor)
                             Text(
-                                text = "Live telemetry runs only on this page to save battery.",
+                                text = if (state.isSleeping && state.isConnected) {
+                                    "Wake the wheel light before testing your magnet."
+                                } else {
+                                    "Live telemetry runs only on this page to save battery."
+                                },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = statusContentColor.copy(alpha = 0.85f),
                             )
+                        }
+                    }
+
+                    if (state.isConnected && state.isSleeping) {
+                        Button(
+                            onClick = onWakeLight,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Icon(Icons.Rounded.PowerSettingsNew, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Wake Light Now")
                         }
                     }
 
@@ -699,10 +718,87 @@ fun HallAlignmentPage(
                         .padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("Live Raw BLE RX Log", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                        Text(
+                            text = "${state.recentRawRxPackets.size} packet(s)",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                    Text(
+                        text = "Shows every raw BLE packet sent by the light while this page is open. Note: Quad v1.2 firmware may drive LED scanlines directly without sending CMD 0x10 over Bluetooth at slow hand-sweep speeds.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    if (state.recentRawRxPackets.isEmpty()) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            shape = RoundedCornerShape(10.dp),
+                        ) {
+                            Text(
+                                text = "No raw BLE packets received yet.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(10.dp),
+                            )
+                        }
+                    } else {
+                        for (entry in state.recentRawRxPackets.take(12)) {
+                            Surface(
+                                color = MaterialTheme.colorScheme.surfaceVariant,
+                                shape = RoundedCornerShape(10.dp),
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                                ) {
+                                    Text(
+                                        text = "#${entry.index} · ${entry.summary}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.primary,
+                                    )
+                                    Text(
+                                        text = entry.hex,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        fontFamily = FontFamily.Monospace,
+                                    )
+                                    Text(
+                                        text = "ASCII: ${entry.ascii}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontFamily = FontFamily.Monospace,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            Card(
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                shape = RoundedCornerShape(18.dp),
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
                     Text("Finding & Aligning the Fork Magnet", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                     Text("1. Remember the layout: the Hall-effect sensor spins inside the wheel light (near the hub/inner base of one LED arm), while the stationary magnet mounts on your fork blade or rear stay.", style = MaterialTheme.typography.bodySmall)
                     Text("2. 30-second sweep test: hold your magnet 2–5 mm from the hub & inner arms and sweep slowly past each arm. Flip the magnet over if needed — many Hall sensors trigger on only one magnetic pole.", style = MaterialTheme.typography.bodySmall)
-                    Text("3. Watch this screen and the LEDs: rhythmic passes trigger POV scanlines and increment Speed Packets above.", style = MaterialTheme.typography.bodySmall)
+                    Text("3. Watch the LEDs AND this log: if the LED bars flicker/show scanlines on each pass, your magnet is strong enough even if v1.2 firmware only sends BLE speed packets at faster wheel RPM.", style = MaterialTheme.typography.bodySmall)
                     Text("4. Final mount: fasten the magnet to the fork/stay at that exact radial distance with a 2–5 mm air gap, and spin the wheel slowly by hand to verify clearance.", style = MaterialTheme.typography.bodySmall)
                 }
             }

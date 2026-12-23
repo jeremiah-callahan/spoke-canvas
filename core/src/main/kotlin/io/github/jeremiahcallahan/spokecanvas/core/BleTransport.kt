@@ -65,6 +65,7 @@ sealed interface BleError {
 interface BleTransport {
     val isConnected: StateFlow<Boolean>
     val incomingPackets: Flow<ByteArray>
+    val lastDisconnectReason: StateFlow<String?>
 
     fun scanDevices(): Flow<ScannedDevice>
 
@@ -73,6 +74,22 @@ interface BleTransport {
     suspend fun writePacket(packet: ByteArray): BleResult<Unit>
 
     suspend fun disconnect()
+}
+
+/**
+ * Protocol pacing delays matching the original Swaglight APK (`BluetoothServiceImp` & `SendMsgThread`)
+ * so multi-frame GIF transfers do not overflow the wheel light's MCU or SPI NOR flash write buffer.
+ */
+data class UploadPacingConfig(
+    val postRequestSendDelayMs: Long = 200L,
+    val controlCommandDelayMs: Long = 50L,
+    val interChunkDelayMs: Long = 15L,
+    val postCloseFrameDelayMs: Long = 150L,
+) {
+    companion object {
+        val DEFAULT: UploadPacingConfig = UploadPacingConfig()
+        val NONE: UploadPacingConfig = UploadPacingConfig(0L, 0L, 0L, 0L)
+    }
 }
 
 enum class WheelSlot {

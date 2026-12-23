@@ -59,8 +59,13 @@ class AndroidBleTransport(
     private val _incomingPackets = MutableSharedFlow<ByteArray>(extraBufferCapacity = 256)
     override val incomingPackets: Flow<ByteArray> = _incomingPackets.asSharedFlow()
 
+    private val _lastDisconnectReason = MutableStateFlow<String?>(null)
+    override val lastDisconnectReason: StateFlow<String?> = _lastDisconnectReason.asStateFlow()
+
     private val gattMutex = Mutex()
+    @Volatile
     private var gatt: BluetoothGatt? = null
+    @Volatile
     private var txCharacteristic: BluetoothGattCharacteristic? = null
 
     @Volatile
@@ -132,6 +137,7 @@ class AndroidBleTransport(
         }
 
         closeGattLocked()
+        _lastDisconnectReason.value = null
 
         val device = try {
             btAdapter.getRemoteDevice(address)
@@ -206,6 +212,31 @@ class AndroidBleTransport(
             }
         }
 
+        // Legacy APK also enables notifications on TX (0xFF02) when notifiable; best-effort only.
+        if ((txChar.properties and BluetoothGattCharacteristic.PROPERTY_NOTIFY) != 0) {
+            if (newGatt.setCharacteristicNotification(txChar, true)) {
+                val txCccd = txChar.getDescriptor(UUID.fromString(BleServiceUuids.CCCD))
+                if (txCccd != null) {
+                    val txDescDeferred = CompletableDeferred<Int>()
+                    pendingDescriptorWrite = txDescDeferred
+                    if (writeDescriptorCompat(newGatt, txCccd, BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE)) {
+                        val ignoredStatus = awaitDeferred(txDescDeferred)
+                        if (ignoredStatus == null) {
+                            pendingDescriptorWrite = null
+                        }
+                    } else {
+                        pendingDescriptorWrite = null
+                    }
+                }
+            }
+        }
+
+        // Request low-latency BLE connection interval for reliable multi-frame GIF streaming.
+        val priorityAccepted = newGatt.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_HIGH)
+        if (!priorityAccepted) {
+            // Non-fatal: continue with default connection interval.
+        }
+
         _isConnected.value = true
         BleResult.Success(Unit)
     }
@@ -231,6 +262,9 @@ class AndroidBleTransport(
         }
         val status = awaitDeferred(writeDeferred) ?: return@withLock BleResult.Failure(BleError.Timeout)
         if (status != BluetoothGatt.GATT_SUCCESS) {
+            if (!_isConnected.value) {
+                return@withLock BleResult.Failure(BleError.Disconnected)
+            }
             return@withLock BleResult.Failure(BleError.WriteFailed("GATT write status $status"))
         }
         BleResult.Success(Unit)
@@ -238,6 +272,7 @@ class AndroidBleTransport(
 
     @SuppressLint("MissingPermission")
     override suspend fun disconnect() = gattMutex.withLock {
+        _lastDisconnectReason.value = null
         closeGattLocked()
     }
 
@@ -351,11 +386,13 @@ class AndroidBleTransport(
     }
 
     private val gattCallback = object : BluetoothGattCallback() {
-        override fun onConnectionStateChange(gatt: BluetoothGatt, status: Int, newState: Int) {
+        @SuppressLint("MissingPermission")
+        override fun onConnectionStateChange(cbGatt: BluetoothGatt, status: Int, newState: Int) {
             if (newState == BluetoothProfile.STATE_CONNECTED && status == BluetoothGatt.GATT_SUCCESS) {
                 pendingConnect?.complete(BluetoothGatt.GATT_SUCCESS)
                 pendingConnect = null
             } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
+                _lastDisconnectReason.value = formatGattStatus(status)
                 pendingConnect?.complete(if (status == BluetoothGatt.GATT_SUCCESS) -1 else status)
                 pendingConnect = null
                 pendingServices?.complete(-1)
@@ -365,6 +402,17 @@ class AndroidBleTransport(
                 pendingCharacteristicWrite?.complete(-1)
                 pendingCharacteristicWrite = null
                 _isConnected.value = false
+                if (cbGatt === gatt) {
+                    gatt = null
+                    txCharacteristic = null
+                    if (hasPermission(Manifest.permission.BLUETOOTH_CONNECT)) {
+                        try {
+                            cbGatt.close()
+                        } catch (_: IllegalStateException) {
+                            // Best-effort cleanup of dropped GATT handle so Android frees client slot immediately.
+                        }
+                    }
+                }
             }
         }
 
@@ -404,6 +452,20 @@ class AndroidBleTransport(
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
                 characteristic.value?.let { _incomingPackets.tryEmit(it.copyOf()) }
             }
+        }
+    }
+
+    companion object {
+        internal fun formatGattStatus(status: Int): String = when (status) {
+            BluetoothGatt.GATT_SUCCESS -> "Normal disconnect (HCI 0)"
+            8 -> "Connection timeout — wheel light stopped responding (HCI 8)"
+            19 -> "Wheel light closed connection — check battery or auto-sleep (HCI 19)"
+            22 -> "Phone terminated connection (HCI 22)"
+            34 -> "BLE link timeout (HCI 34)"
+            62 -> "Failed to establish BLE link (HCI 62)"
+            133 -> "Android GATT error (status 133)"
+            257 -> "GATT failure (status 257)"
+            else -> "BLE status $status (0x${status.toString(16).uppercase()})"
         }
     }
 }

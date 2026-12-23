@@ -26,6 +26,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -73,10 +74,11 @@ sealed interface SessionError {
 class SwaglightSession(
     private val transport: BleTransport,
     private val dispatcher: CoroutineDispatcher = Dispatchers.Default,
-    private val commandTimeoutMs: Long = 3_000L,
-    private val chunkTimeoutMs: Long = 1_000L,
+    private val commandTimeoutMs: Long = 5_000L,
+    private val chunkTimeoutMs: Long = 2_500L,
     private val maxChunkRetries: Int = 3,
     private val transResChecksumMode: TransResChecksumMode = TransResChecksumMode.STANDARD,
+    private val pacing: UploadPacingConfig = UploadPacingConfig.DEFAULT,
     private val random: Random = Random.Default,
 ) {
     private val _state = MutableStateFlow<ConnectionState>(ConnectionState.Disconnected)
@@ -84,6 +86,12 @@ class SwaglightSession(
 
     private val _events = MutableSharedFlow<UnsolicitedEvent>(extraBufferCapacity = 16)
     val events: SharedFlow<UnsolicitedEvent> = _events.asSharedFlow()
+
+    val lastDisconnectReason: StateFlow<String?>
+        get() = transport.lastDisconnectReason
+
+    private val _activeTransferDetail = MutableStateFlow<String?>(null)
+    val activeTransferDetail: StateFlow<String?> = _activeTransferDetail.asStateFlow()
 
     private val commandMutex = Mutex()
     private val reassembler = BleFrameReassembler()
@@ -98,6 +106,7 @@ class SwaglightSession(
             stopCollectors()
             reassembler.reset()
             drainResponses()
+            _activeTransferDetail.value = null
             _state.value = ConnectionState.Connecting(address)
 
             when (val connectRes = transport.connect(address)) {
@@ -251,6 +260,7 @@ class SwaglightSession(
             val current = _state.value as? ConnectionState.Connected
                 ?: return@withLock SessionResult.Failure(SessionError.NotConnected)
             val trimmed = items.take(DeviceInfo.MAX_STORED_SLOTS)
+            _activeTransferDetail.value = null
             onProgress(0f)
 
             val itemWeight = 0.95f / trimmed.size.toFloat()
@@ -270,12 +280,15 @@ class SwaglightSession(
                 }
             }
 
+            _activeTransferDetail.value = "Starting playback"
+            if (pacing.controlCommandDelayMs > 0L) delay(pacing.controlCommandDelayMs)
             when (val played = playResourcesLocked(current, trimmed.map { it.resourceId }, intervalMs, randomize)) {
                 is SessionResult.Failure -> return@withLock played
                 is SessionResult.Success -> Unit
             }
 
             refreshDeviceInfoLocked(current)
+            _activeTransferDetail.value = null
             onProgress(1f)
             SessionResult.Success(Unit)
         }
@@ -306,11 +319,17 @@ class SwaglightSession(
     ): SessionResult<Unit> {
         require(item.frames.isNotEmpty()) { "frames must not be empty" }
         val speed = item.gifSpeedMultiplier.coerceIn(0.25f, 4.0f)
-        val gifGap = (item.frames.first().delayMs / speed).roundToInt().coerceIn(20, 0xFFFF)
+        val gifGap = (item.frames.first().delayMs / speed)
+            .roundToInt()
+            .coerceIn(SwaglightCommands.MIN_GIF_PLAY_GAP_MS, 0xFFFF)
+
+        val totalFrames = item.frames.size
+        _activeTransferDetail.value = "Preparing $totalFrames frame${if (totalFrames == 1) "" else "s"}"
+        if (pacing.controlCommandDelayMs > 0L) delay(pacing.controlCommandDelayMs)
 
         val reqBytes = SwaglightCommands.requestSendRes(
             type = item.type,
-            frameCount = item.frames.size,
+            frameCount = totalFrames,
             playGapMs = gifGap,
             resourceId = item.resourceId,
             encrypt = encrypt,
@@ -331,10 +350,15 @@ class SwaglightSession(
                 SessionResult.Success(Unit)
             }
             FirmwareStatus.OK -> {
+                if (pacing.postRequestSendDelayMs > 0L) delay(pacing.postRequestSendDelayMs)
                 val totalBytes = item.frames.sumOf { it.bytes.size }.coerceAtLeast(1)
                 var sentBytes = 0
 
                 for ((frameIdx, frame) in item.frames.withIndex()) {
+                    val frameLabel = "Frame ${frameIdx + 1}/$totalFrames"
+                    _activeTransferDetail.value = "$frameLabel · opening"
+                    if (pacing.controlCommandDelayMs > 0L) delay(pacing.controlCommandDelayMs)
+
                     val openBytes = SwaglightCommands.openRes(
                         frameIndex = frameIdx,
                         frameByteSize = frame.bytes.size,
@@ -349,8 +373,13 @@ class SwaglightSession(
                         is SessionResult.Success -> Unit
                     }
 
+                    val totalChunks = (frame.bytes.size + SwaglightCommands.MAX_CHUNK_BYTES - 1) /
+                        SwaglightCommands.MAX_CHUNK_BYTES
                     var offset = 0
+                    var chunkNum = 0
                     while (offset < frame.bytes.size) {
+                        chunkNum++
+                        _activeTransferDetail.value = "$frameLabel · chunk $chunkNum/$totalChunks"
                         val chunkLen = minOf(SwaglightCommands.MAX_CHUNK_BYTES, frame.bytes.size - offset)
                         val chunk = frame.bytes.copyOfRange(offset, offset + chunkLen)
                         val transBytes = SwaglightCommands.transRes(
@@ -362,11 +391,14 @@ class SwaglightSession(
                             is SessionResult.Failure -> return chunkRes
                             is SessionResult.Success -> Unit
                         }
+                        if (pacing.interChunkDelayMs > 0L) delay(pacing.interChunkDelayMs)
                         offset += chunkLen
                         sentBytes += chunkLen
                         onItemProgress((sentBytes.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f))
                     }
 
+                    _activeTransferDetail.value = "$frameLabel · saving to flash"
+                    if (pacing.controlCommandDelayMs > 0L) delay(pacing.controlCommandDelayMs)
                     val closeBytes = SwaglightCommands.closeRes(frameIndex = frameIdx, encrypt = encrypt)
                     val closeResp = when (val r = sendAndAwait(closeBytes, SwaglightCommands.OPCODE_CLOSE_RES, commandTimeoutMs)) {
                         is SessionResult.Failure -> return r
@@ -376,6 +408,7 @@ class SwaglightSession(
                         is SessionResult.Failure -> return s
                         is SessionResult.Success -> Unit
                     }
+                    if (pacing.postCloseFrameDelayMs > 0L) delay(pacing.postCloseFrameDelayMs)
                 }
                 SessionResult.Success(Unit)
             }

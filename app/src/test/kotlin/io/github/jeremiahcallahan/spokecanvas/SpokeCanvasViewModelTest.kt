@@ -225,14 +225,20 @@ class SpokeCanvasViewModelTest {
         assertTrue(vm.uiState.value.autoSleepEnabled)
         assertEquals(180, vm.uiState.value.autoSleepSeconds)
 
-        // GIF speed (CMD 0x08) on animated preset (pulse_rings base delay 150ms / 2.0 = 75ms)
+        // GIF speed (CMD 0x08) on animated preset: enforces 200ms firmware floor at 2.0x and scales at 0.5x
         vm.setGifSpeedMultiplier(2.0f)
         vm.uploadPreset("pulse_rings")
         advanceUntilIdle()
-        assertEquals(75, peripheral.lastGifGapMs)
-        val uploadedId = vm.uiState.value.storedResourceIds.single()
+        assertEquals(200, peripheral.lastGifGapMs)
+
+        vm.setGifSpeedMultiplier(0.5f)
+        vm.setBrightness(90)
+        vm.uploadPreset("pulse_rings")
+        advanceUntilIdle()
+        assertEquals(300, peripheral.lastGifGapMs)
+        val uploadedId = vm.uiState.value.storedResourceIds.last()
         assertEquals("Pulse Rings", vm.uiState.value.storedLabels[uploadedId.hex])
-        assertEquals(1, vm.uiState.value.storageUsage.usedSlots)
+        assertEquals(2, vm.uiState.value.storageUsage.usedSlots)
         assertTrue(vm.uiState.value.storageUsage.percentFull > 0)
 
         // Replay stored item directly without uploading chunks
@@ -314,6 +320,83 @@ class SpokeCanvasViewModelTest {
         advanceUntilIdle()
         assertEquals(0, vm.uiState.value.hallPulseCount)
         assertNull(vm.uiState.value.lastSpeedRaw)
+
+        vm.onClearedForTest()
+    }
+
+    @Test
+    fun `Hall alignment monitor captures raw BLE RX packets only while active and clears on reset`() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val peripheral = FakeSwaglightPeripheral(mainVersion = 1, minVersion = 2)
+        val vm = SpokeCanvasViewModel(
+            transport = peripheral,
+            slotStore = InMemoryWheelSlotStore(),
+            ioDispatcher = dispatcher,
+            mainDispatcher = dispatcher,
+        )
+
+        vm.pairAndConnect(ScannedDevice("00:15:83:00:00:01", "balight032", -55))
+        advanceUntilIdle()
+
+        // While inactive, raw BLE packets are NOT logged
+        peripheral.emitRawPacket(byteArrayOf(0xAA.toByte(), 0x55))
+        advanceUntilIdle()
+        assertTrue(vm.uiState.value.recentRawRxPackets.isEmpty())
+
+        // While active, both unframed raw packets and protocol frames are captured
+        vm.setHallMonitorActive(true)
+        advanceUntilIdle()
+        peripheral.emitRawPacket(byteArrayOf(0xAA.toByte(), 0x55, 0x31, 0x32))
+        peripheral.emitUnsolicitedSpeedTelemetry("12.3")
+        advanceUntilIdle()
+
+        val log = vm.uiState.value.recentRawRxPackets
+        assertEquals(2, log.size)
+        assertTrue(log.any { "AA 55 31 32" in it.hex })
+        assertTrue(log.any { "0x10" in it.summary })
+
+        // Reset clears raw log too
+        vm.resetHallMonitor()
+        assertTrue(vm.uiState.value.recentRawRxPackets.isEmpty())
+
+        // Inactive stops capturing raw packets immediately
+        vm.setHallMonitorActive(false)
+        advanceUntilIdle()
+        peripheral.emitRawPacket(byteArrayOf(0xDE.toByte(), 0xAD.toByte()))
+        advanceUntilIdle()
+        assertTrue(vm.uiState.value.recentRawRxPackets.isEmpty())
+
+        vm.onClearedForTest()
+    }
+
+    @Test
+    fun `mid-upload disconnect surfaces exact frame stage and HCI reason in errorMessage`() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val peripheral = FakeSwaglightPeripheral(
+            mainVersion = 1,
+            minVersion = 2,
+            disconnectAfterChunks = 3,
+            disconnectReason = "Connection timeout — wheel light stopped responding (HCI 8)",
+        )
+        val vm = SpokeCanvasViewModel(
+            transport = peripheral,
+            slotStore = InMemoryWheelSlotStore(),
+            ioDispatcher = dispatcher,
+            mainDispatcher = dispatcher,
+        )
+
+        vm.pairAndConnect(ScannedDevice("00:15:83:00:00:01", "balight032", -55))
+        advanceUntilIdle()
+
+        vm.uploadPreset("pulse_rings")
+        advanceUntilIdle()
+
+        assertFalse(vm.uiState.value.isConnected)
+        assertFalse(vm.uiState.value.isUploading)
+        val error = vm.uiState.value.errorMessage
+        assertNotNull("Expected detailed disconnect error", error)
+        assertTrue("Expected HCI 8 in error: $error", "HCI 8" in error!!)
+        assertTrue("Expected Frame 1/4 in error: $error", "Frame 1/4" in error)
 
         vm.onClearedForTest()
     }

@@ -141,6 +141,7 @@ fun SpokeCanvasScreen(
             state = state,
             onSetMonitorActive = onSetHallMonitorActive,
             onResetCounter = onResetHallMonitor,
+            onWakeLight = onToggleSleep,
             onBack = { showHallAlignmentPage = false },
         )
         return
@@ -196,27 +197,19 @@ fun SpokeCanvasScreen(
             )
         },
     ) { padding ->
-        LazyColumn(
+        Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding),
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            if (!hasBlePermissions) {
-                item {
-                    PermissionCard(onRequestBlePermissions = onRequestBlePermissions)
-                }
-            }
-
             if (state.hallSensorFault) {
-                item {
+                Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
                     HallSensorFaultBanner(onDismiss = onDismissHallFault)
                 }
             }
 
             if (state.errorMessage != null || state.statusMessage != null) {
-                item {
+                Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
                     StatusBanner(
                         error = state.errorMessage,
                         status = state.statusMessage,
@@ -227,43 +220,57 @@ fun SpokeCanvasScreen(
                 }
             }
 
-            item {
-                WheelSlotSelector(
-                    activeSlot = state.activeSlot,
-                    onSelectSlot = onSelectSlot,
-                )
-            }
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+                contentPadding = PaddingValues(16.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                if (!hasBlePermissions) {
+                    item {
+                        PermissionCard(onRequestBlePermissions = onRequestBlePermissions)
+                    }
+                }
 
-            item {
-                DeviceStatusCard(
-                    state = state,
-                    hasBlePermissions = hasBlePermissions,
-                    onScanClick = {
-                        if (hasBlePermissions) {
-                            showScanSheet = true
-                            onStartScan()
-                        } else {
-                            onRequestBlePermissions()
-                        }
-                    },
-                    onConnectClick = onConnectActiveSlot,
-                    onDisconnectClick = onDisconnect,
-                    onForgetClick = onForgetActiveSlot,
-                    onToggleSleep = onToggleSleep,
-                    onClearAllStorage = onClearAllStorage,
-                    onOpenHallAlignment = { showHallAlignmentPage = true },
-                )
-            }
-
-            if (state.isUploading) {
                 item {
-                    UploadProgressCard(
-                        label = state.activeUploadLabel ?: "Media",
-                        progress = state.uploadProgress,
-                        onCancel = onCancelUpload,
+                    WheelSlotSelector(
+                        activeSlot = state.activeSlot,
+                        onSelectSlot = onSelectSlot,
                     )
                 }
-            }
+
+                item {
+                    DeviceStatusCard(
+                        state = state,
+                        hasBlePermissions = hasBlePermissions,
+                        onScanClick = {
+                            if (hasBlePermissions) {
+                                showScanSheet = true
+                                onStartScan()
+                            } else {
+                                onRequestBlePermissions()
+                            }
+                        },
+                        onConnectClick = onConnectActiveSlot,
+                        onDisconnectClick = onDisconnect,
+                        onForgetClick = onForgetActiveSlot,
+                        onToggleSleep = onToggleSleep,
+                        onClearAllStorage = onClearAllStorage,
+                        onOpenHallAlignment = { showHallAlignmentPage = true },
+                    )
+                }
+
+                if (state.isUploading) {
+                    item {
+                        UploadProgressCard(
+                            label = state.activeUploadLabel ?: "Media",
+                            detail = state.activeUploadDetail,
+                            progress = state.uploadProgress,
+                            onCancel = onCancelUpload,
+                        )
+                    }
+                }
 
             item {
                 SpinningWheelPreviewCard(
@@ -368,6 +375,7 @@ fun SpokeCanvasScreen(
             }
 
             item { Spacer(Modifier.height(16.dp)) }
+        }
         }
     }
 
@@ -522,6 +530,7 @@ private fun DeviceStatusCard(
                     val subtitle = when {
                         state.isConnecting -> "Connecting…"
                         state.isConnected -> "${state.modelLabel} · ${state.firmwareLabel}"
+                        state.lastDisconnectReason != null -> "Last drop: ${state.lastDisconnectReason}"
                         paired != null -> paired.address
                         else -> "Tap Scan to pair any nearby Swaglight"
                     }
@@ -672,17 +681,26 @@ private fun DeviceStatusCard(
 @Composable
 private fun UploadProgressCard(
     label: String,
+    detail: String?,
     progress: Float,
     onCancel: () -> Unit,
 ) {
     Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = "Uploading $label (${(progress * 100).roundToInt()}%)",
-                    style = MaterialTheme.typography.titleSmall,
-                    modifier = Modifier.weight(1f),
-                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Uploading $label (${(progress * 100).roundToInt()}%)",
+                        style = MaterialTheme.typography.titleSmall,
+                    )
+                    if (detail != null) {
+                        Text(
+                            text = detail,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
                 TextButton(onClick = onCancel) { Text("Cancel") }
             }
             LinearProgressIndicator(

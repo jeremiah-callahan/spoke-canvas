@@ -177,4 +177,70 @@ class SwaglightSessionTest {
 
         session.disconnect()
     }
+
+    @Test
+    fun `multi-frame GIF upload enforces 200ms min playGapMs and applies pacing delays`() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val peripheral = FakeSwaglightPeripheral(mainVersion = 1, minVersion = 2)
+        val pacing = UploadPacingConfig(
+            postRequestSendDelayMs = 200L,
+            controlCommandDelayMs = 50L,
+            interChunkDelayMs = 15L,
+            postCloseFrameDelayMs = 150L,
+        )
+        val session = SwaglightSession(
+            transport = peripheral,
+            dispatcher = dispatcher,
+            pacing = pacing,
+        )
+        session.connect("00:15:83:00:00:01")
+
+        val frame = testFrameBytes()
+        val startTime = testScheduler.currentTime
+        val result = session.uploadAndPlay(
+            resourceId = ResourceId.fromSha256(frame + byteArrayOf(1)),
+            type = ResourceType.GIF,
+            frames = listOf(
+                EncodedFrame(frame, delayMs = 50),
+                EncodedFrame(frame, delayMs = 50),
+            ),
+            gifSpeedMultiplier = 2.0f,
+        )
+        assertTrue("Expected GIF upload success, got $result", result is SessionResult.Success)
+        assertEquals("Original APK clamps GIF gap to >= 200ms", 200, peripheral.lastGifGapMs)
+        val elapsed = testScheduler.currentTime - startTime
+        // 200ms post-request + 2 frames * (15 chunks * 15ms + 150ms post-close) + control delays
+        assertTrue("Expected pacing delays to elapse >= 900ms, got ${elapsed}ms", elapsed >= 900L)
+
+        session.disconnect()
+    }
+
+    @Test
+    fun `mid-transfer disconnect preserves transport disconnect reason and transfer stage detail`() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val peripheral = FakeSwaglightPeripheral(
+            disconnectAfterChunks = 4,
+            disconnectReason = "Connection timeout — wheel light stopped responding (HCI 8)",
+        )
+        val session = SwaglightSession(
+            transport = peripheral,
+            dispatcher = dispatcher,
+            pacing = UploadPacingConfig.NONE,
+        )
+        session.connect("00:15:83:00:00:01")
+
+        val frame = testFrameBytes()
+        val result = session.uploadAndPlay(
+            resourceId = ResourceId.fromSha256(frame),
+            type = ResourceType.GIF,
+            frames = listOf(EncodedFrame(frame, delayMs = 200), EncodedFrame(frame, delayMs = 200)),
+        )
+        assertEquals(SessionResult.Failure(SessionError.Disconnected), result)
+        assertEquals(
+            "Connection timeout — wheel light stopped responding (HCI 8)",
+            session.lastDisconnectReason.value,
+        )
+        val stage = session.activeTransferDetail.value
+        assertTrue("Expected stage detail mentioning Frame 1/2, got $stage", stage != null && "Frame 1/2" in stage)
+    }
 }

@@ -111,15 +111,30 @@ class Phase2SessionTest {
 
         val (id1, frame1) = solidEncoded(0xFFFF0000.toInt())
         val (_, frame2) = solidEncoded(0xFF00FF00.toInt())
-        // Base delay 200ms at 2.0x speed -> 100ms
+        // Base delay 600ms at 2.0x speed -> 300ms
+        val slowFrames = listOf(
+            EncodedFrame(frame1.bytes, delayMs = 600),
+            EncodedFrame(frame2.bytes, delayMs = 600),
+        )
         val res = session.uploadAndPlay(
             resourceId = id1,
+            type = ResourceType.GIF,
+            frames = slowFrames,
+            gifSpeedMultiplier = 2.0f,
+        )
+        assertTrue(res is SessionResult.Success)
+        assertEquals(300, peripheral.lastGifGapMs)
+
+        // Base delay 200ms at 2.0x speed -> clamped to 200ms firmware floor
+        val (id2, _) = solidEncoded(0xFF0000FF.toInt())
+        val resFast = session.uploadAndPlay(
+            resourceId = id2,
             type = ResourceType.GIF,
             frames = listOf(frame1, frame2),
             gifSpeedMultiplier = 2.0f,
         )
-        assertTrue(res is SessionResult.Success)
-        assertEquals(100, peripheral.lastGifGapMs)
+        assertTrue(resFast is SessionResult.Success)
+        assertEquals(200, peripheral.lastGifGapMs)
         session.disconnect()
     }
 
