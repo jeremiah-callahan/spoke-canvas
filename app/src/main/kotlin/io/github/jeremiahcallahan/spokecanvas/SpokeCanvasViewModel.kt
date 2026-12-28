@@ -189,6 +189,7 @@ class SpokeCanvasViewModel(
                                 isUploading = false,
                                 activeUploadDetail = null,
                                 lastDisconnectReason = reason,
+                                statusMessage = null,
                                 errorMessage = cur.errorMessage ?: unexpectedDropMessage,
                             )
                         }
