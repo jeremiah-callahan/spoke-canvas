@@ -237,5 +237,114 @@ class SwaglightProtocolTest {
             PairingRingColor.fromDeviceName("Balight031"),
         )
         assertEquals(null, PairingRingColor.fromDeviceName("RandomDevice"))
+        assertEquals(null, PairingRingColor.fromDeviceName(null))
+        assertEquals(null, PairingRingColor.fromDeviceName("Balight12"))
+        assertEquals(null, PairingRingColor.fromDeviceName("Swaglight19Z"))
+    }
+
+    @Test
+    fun `AesPayloadCipher encrypt and decrypt round-trip across block boundaries and reject invalid ciphertext`() {
+        for (len in listOf(1, 7, 15, 16, 17, 32)) {
+            val plain = ByteArray(len) { (it * 13 + 5).toByte() }
+            val cipher = AesPayloadCipher.encrypt(plain)
+            val expectedLen = len + (16 - (len % 16))
+            assertEquals("Encrypted length for $len bytes", expectedLen, cipher.size)
+            val decrypted = AesPayloadCipher.decrypt(cipher)
+            assertEquals(expectedLen, decrypted.size)
+            assertTrue(plain.contentEquals(decrypted.copyOfRange(0, len)))
+            assertTrue(decrypted.copyOfRange(len, expectedLen).all { it == 0.toByte() })
+        }
+
+        val badInputs = listOf(ByteArray(0), ByteArray(15), ByteArray(17))
+        for (bad in badInputs) {
+            val threw = try {
+                AesPayloadCipher.decrypt(bad)
+                false
+            } catch (_: IllegalArgumentException) {
+                true
+            }
+            assertTrue("Expected IllegalArgumentException for len=${bad.size}", threw)
+        }
+    }
+
+    @Test
+    fun `ProtocolModels modelLabel, battery clamping, status codes, and validation edge cases`() {
+        assertEquals("Swaglight Quad", InitResponse(FirmwareStatus.OK, 1, 2, 10).modelLabel)
+        assertEquals("Swaglight Duo", InitResponse(FirmwareStatus.OK, 2, 1, 10).modelLabel)
+        assertEquals("Swaglight Ranger", InitResponse(FirmwareStatus.OK, 3, 1, 10).modelLabel)
+        assertEquals("Unknown (v9.4)", InitResponse(FirmwareStatus.OK, 9, 4, 10).modelLabel)
+        assertFalse(EncryptionPolicy.requiresEncryption(1, 1))
+        assertFalse(EncryptionPolicy.requiresEncryption(3, 1))
+        assertTrue(EncryptionPolicy.requiresEncryption(2, 1))
+
+        val lowBat = DeviceInfo(19, 47, 25, 6, batteryMv = 6000, isSleeping = false, isLocked = false, remainingCapacity = 10, storedResourceIds = emptyList())
+        val highBat = lowBat.copy(batteryMv = 9000)
+        assertEquals(0, lowBat.batteryPercent)
+        assertEquals(100, highBat.batteryPercent)
+
+        assertEquals(FirmwareStatus.DEVICE_IN_SLEEP, FirmwareStatus.fromCode(0x0B))
+        assertEquals(FirmwareStatus.UNKNOWN, FirmwareStatus.fromCode(0xFE))
+
+        assertTrue(try { ResourceId("short"); false } catch (_: IllegalArgumentException) { true })
+        assertTrue(try { ResourceId("z".repeat(64)); false } catch (_: IllegalArgumentException) { true })
+        assertTrue(try { ResourceId.fromBytes(ByteArray(16)); false } catch (_: IllegalArgumentException) { true })
+        assertTrue(try { hexToBytes("ABC"); false } catch (_: IllegalArgumentException) { true })
+    }
+
+    @Test
+    fun `parsers handle malformed payloads, wrong opcodes, empty slots, and lock-unlock-delete frames`() {
+        val lockFrame = (FrameCodec.decode(SwaglightCommands.lock()) as ProtocolResult.Success).value
+        assertEquals(SwaglightCommands.OPCODE_LOCK, lockFrame.opcode)
+        val unlockFrame = (FrameCodec.decode(SwaglightCommands.unlock()) as ProtocolResult.Success).value
+        assertEquals(SwaglightCommands.OPCODE_UNLOCK, unlockFrame.opcode)
+
+        val id = ResourceId("AB".repeat(32))
+        val delOne = (FrameCodec.decode(SwaglightCommands.deleteRes(listOf(id), encrypt = false)) as ProtocolResult.Success).value
+        assertEquals(SwaglightCommands.OPCODE_DEL_RES, delOne.opcode)
+        assertEquals(0.toByte(), delOne.payload[4])
+        assertEquals(1.toByte(), delOne.payload[5])
+
+        // Wrong opcodes & short payloads
+        assertTrue(SwaglightParsers.parseInitResponse(lockFrame) is ProtocolResult.Failure)
+        val shortInit = ProtocolFrame(byteArrayOf(0x01, 0x01, 0x01, 0x01, 0x00))
+        assertTrue(SwaglightParsers.parseInitResponse(shortInit) is ProtocolResult.Failure)
+
+        assertTrue(SwaglightParsers.parseDeviceInfo(lockFrame) is ProtocolResult.Failure)
+        val shortInfo = ProtocolFrame(byteArrayOf(0x01, 0x02, 0x02, 0x02, 0x00, 0x01))
+        assertTrue(SwaglightParsers.parseDeviceInfo(shortInfo) is ProtocolResult.Failure)
+
+        val errInfoArgs = ByteArray(10)
+        errInfoArgs[0] = 0x0B // DEVICE_IN_SLEEP error
+        val errInfoFrame = ProtocolFrame(byteArrayOf(0x01, 0x02, 0x02, 0x02) + errInfoArgs)
+        assertTrue(SwaglightParsers.parseDeviceInfo(errInfoFrame) is ProtocolResult.Failure)
+
+        // All-zero slot is treated as empty
+        val zeroSlotArgs = ByteArray(10 + 32)
+        val zeroSlotInfo = (SwaglightParsers.parseDeviceInfo(ProtocolFrame(byteArrayOf(0x01, 0x02, 0x02, 0x02) + zeroSlotArgs)) as ProtocolResult.Success).value
+        assertTrue(zeroSlotInfo.storedResourceIds.isEmpty())
+
+        // Missing status byte & empty CMD 0x10 / non-unsolicited opcode
+        val noStatus = ProtocolFrame(byteArrayOf(0x01, 0x01, 0x06, 0x04))
+        assertTrue(SwaglightParsers.parseStatus(noStatus) is ProtocolResult.Failure)
+        assertEquals(null, SwaglightParsers.parseUnsolicitedEvent(noStatus))
+        val emptySpeed = ProtocolFrame(byteArrayOf(0x01, 0x01, 0x10, 0x00))
+        assertEquals(UnsolicitedEvent.SpeedTelemetry(""), SwaglightParsers.parseUnsolicitedEvent(emptySpeed))
+
+        // ProtocolFrame equals/hashCode/toString + BleFrameReassembler edge cases
+        val f1 = ProtocolFrame(byteArrayOf(0x01, 0x01, 0x0B, 0x07))
+        val f2 = ProtocolFrame(byteArrayOf(0x01, 0x01, 0x0B, 0x07))
+        assertEquals(f1, f2)
+        assertEquals(f1.hashCode(), f2.hashCode())
+        assertTrue("0xb" in f1.toString())
+
+        val reassembler = BleFrameReassembler(maxFrameBytes = 32)
+        // Garbage + split header across packets + oversized claimed length
+        val valid = SwaglightCommands.sleep()
+        assertTrue(reassembler.feed(byteArrayOf(0x00, 0x11, 0x68)).isEmpty())
+        val got = reassembler.feed(valid.copyOfRange(1, valid.size))
+        assertEquals(1, got.size)
+        assertTrue(got.first() is ProtocolResult.Success)
+        val tooBig = reassembler.feed(byteArrayOf(0x68, 0x68, 0xFF.toByte(), 0x00))
+        assertTrue(tooBig.single() is ProtocolResult.Failure)
     }
 }

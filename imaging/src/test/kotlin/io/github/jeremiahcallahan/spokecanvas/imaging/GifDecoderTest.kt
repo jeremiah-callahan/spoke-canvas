@@ -36,6 +36,83 @@ class GifDecoderTest {
             ImagingResult.Failure(ImagingError.FileTooLarge(tooLarge.size, GifDecoder.MAX_GIF_BYTES)),
             GifDecoder.decode(tooLarge),
         )
+
+        // Too-short header, invalid 0x0 screen dimensions, and empty-frame GIF
+        assertTrue(GifDecoder.decode(byteArrayOf(1, 2, 3)) is ImagingResult.Failure)
+        val badDim = "GIF89a".encodeToByteArray() + byteArrayOf(0, 0, 2, 0, 0, 0, 0, 0x3B)
+        assertTrue(GifDecoder.decode(badDim) is ImagingResult.Failure)
+        val noFrames = "GIF89a".encodeToByteArray() + byteArrayOf(2, 0, 2, 0, 0, 0, 0, 0x3B)
+        assertTrue(GifDecoder.decode(noFrames) is ImagingResult.Failure)
+
+        // Exceeding maxFrames limit returns TooManyFrames
+        val twoFrame = buildMinimalTwoFrameGif()
+        assertEquals(
+            ImagingResult.Failure(ImagingError.TooManyFrames(2, 1)),
+            GifDecoder.decode(twoFrame, maxFrames = 1),
+        )
+    }
+
+    @Test
+    fun `decodes GIF with disposal methods 2 and 3, transparency, local color table, and interlacing`() {
+        val out = mutableListOf<Byte>()
+        fun add(vararg bytes: Int) = bytes.forEach { out.add(it.toByte()) }
+
+        // GIF89a 2x4 screen, no global color table (packed = 0x00)
+        "GIF89a".encodeToByteArray().forEach { out.add(it) }
+        add(0x02, 0x00, 0x04, 0x00, 0x00, 0x00, 0x00)
+
+        // Comment extension (skipped)
+        add(0x21, 0xFE, 0x02, 0x48, 0x69, 0x00)
+
+        // Frame 0: GCE disposal=2 (clear to bg), transparent=false, delay=0 (default 100ms)
+        add(0x21, 0xF9, 0x04, 0x08, 0x00, 0x00, 0x00, 0x00)
+        // Image Descriptor: 2x4, Local Color Table (0x80) + Interlaced (0x40) -> 0xC0, size=2 colors
+        add(0x2C, 0x00, 0x00, 0x00, 0x00, 0x02, 0x00, 0x04, 0x00, 0xC0)
+        // LCT: 0=Green, 1=White
+        add(0x00, 0xFF, 0x00, 0xFF, 0xFF, 0xFF)
+        val lzw0 = packBits(4 to 3, 0 to 3, 0 to 3, 0 to 3, 0 to 4, 0 to 4, 0 to 4, 0 to 4, 0 to 4, 5 to 4)
+        add(0x02, lzw0.size)
+        lzw0.forEach { out.add(it) }
+        add(0x00)
+
+        // Frame 1: GCE disposal=3 (restore previous), transparentIndex=0 (hasTransparency=1)
+        add(0x21, 0xF9, 0x04, 0x0D, 0x0A, 0x00, 0x00, 0x00)
+        add(0x2C, 0x00, 0x00, 0x00, 0x00, 0x02, 0x00, 0x04, 0x00, 0x80)
+        // LCT: 0=Transparent, 1=Yellow
+        add(0x00, 0x00, 0x00, 0xFF, 0xFF, 0x00)
+        val lzw1 = packBits(4 to 3, 0 to 3, 1 to 3, 0 to 3, 1 to 4, 0 to 4, 1 to 4, 0 to 4, 1 to 4, 5 to 4)
+        add(0x02, lzw1.size)
+        lzw1.forEach { out.add(it) }
+        add(0x00)
+
+        add(0x3B)
+
+        val media = (GifDecoder.decode(out.toByteArray()) as ImagingResult.Success).value
+        assertEquals(2, media.frames.size)
+        assertEquals(100, media.frames[0].delayMs)
+        assertEquals(0xFF00FF00.toInt(), media.frames[0].image.pixelAt(0, 0))
+        // After disposal=2 cleared frame 0, pixel (0,0) in frame 1 is transparent -> stays black; (1,0) is yellow
+        assertEquals(0xFF000000.toInt(), media.frames[1].image.pixelAt(0, 0))
+        assertEquals(0xFFFFFF00.toInt(), media.frames[1].image.pixelAt(1, 0))
+    }
+
+    @Test
+    fun `ImagingModels validate dimensions, equality, hashCode, and polar geometry`() {
+        assertTrue(RgbaImage.create(0, 10, IntArray(0)) is ImagingResult.Failure)
+        assertTrue(RgbaImage.create(4, 4, IntArray(8)) is ImagingResult.Failure)
+
+        val pf1 = PolarFrame(ledCount = 4, hubOffset = 2, spokes = 4)
+        pf1.setRgb(0, 0, 300, -5, 128)
+        assertEquals(0x00FF0080, pf1.rgbAt(0, 0))
+        val pf2 = PolarFrame(ledCount = 4, hubOffset = 2, spokes = 4)
+        pf2.setPackedRgb(0, 0, 0xFFFF0080.toInt())
+        assertEquals(pf1, pf2)
+        assertEquals(pf1.hashCode(), pf2.hashCode())
+
+        val ef1 = EncodedFrame(byteArrayOf(1, 2, 3), delayMs = 200)
+        val ef2 = EncodedFrame(byteArrayOf(1, 2, 3), delayMs = 200)
+        assertEquals(ef1, ef2)
+        assertEquals(ef1.hashCode(), ef2.hashCode())
     }
 
     /**

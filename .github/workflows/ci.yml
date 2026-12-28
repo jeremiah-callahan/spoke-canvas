@@ -27,8 +27,8 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Run unit tests across all modules
-        run: ./gradlew test testDebugUnitTest --stacktrace
+      - name: Run unit tests & JaCoCo coverage verification
+        run: ./gradlew test testDebugUnitTest jacocoCoverageReport --stacktrace
 
       - name: Run Android Lint
         run: ./gradlew lintDebug --stacktrace

@@ -67,6 +67,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogProperties
 import io.github.jeremiahcallahan.spokecanvas.SpokeCanvasUiState
 import io.github.jeremiahcallahan.spokecanvas.core.WheelAlbum
 import io.github.jeremiahcallahan.spokecanvas.imaging.PresetDescriptor
@@ -348,6 +349,8 @@ fun PlaybackAndDeviceSettingsCard(
         var text by remember { mutableStateOf(currentName) }
         AlertDialog(
             onDismissRequest = { showRenameDialog = false },
+            properties = DialogProperties(usePlatformDefaultWidth = false),
+            modifier = Modifier.padding(horizontal = 24.dp),
             title = { Text("Rename Wheel Light") },
             text = {
                 OutlinedTextField(
@@ -464,6 +467,8 @@ fun AlbumsAndMergerCard(
         val selected = remember { mutableStateListOf<String>() }
         AlertDialog(
             onDismissRequest = { showCreateDialog = false },
+            properties = DialogProperties(usePlatformDefaultWidth = false),
+            modifier = Modifier.padding(horizontal = 24.dp),
             title = { Text("Create Playlist or Merged GIF") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {

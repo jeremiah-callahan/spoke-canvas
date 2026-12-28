@@ -408,4 +408,70 @@ class SwaglightSessionTest {
         assertFalse((session.state.value as ConnectionState.Connected).deviceInfo.isSleeping)
         session.disconnect()
     }
+
+    @Test
+    fun `session commands fail with NotConnected when disconnected and connect handles transport errors`() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val failingTransport = object : BleTransport {
+            override val isConnected = kotlinx.coroutines.flow.MutableStateFlow(false)
+            override val incomingPackets = kotlinx.coroutines.flow.emptyFlow<ByteArray>()
+            override val lastDisconnectReason = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
+            override fun scanDevices() = kotlinx.coroutines.flow.emptyFlow<ScannedDevice>()
+            override suspend fun connect(address: String) = BleResult.Failure(BleError.BluetoothDisabled)
+            override suspend fun writePacket(packet: ByteArray) = BleResult.Failure(BleError.Disconnected)
+            override suspend fun disconnect() = Unit
+        }
+        val session = SwaglightSession(transport = failingTransport, dispatcher = dispatcher)
+        val dummyId = ResourceId("AA".repeat(32))
+        val dummyFrame = EncodedFrame(testFrameBytes(), delayMs = 200)
+
+        assertEquals(SessionResult.Failure(SessionError.NotConnected), session.refreshDeviceInfo())
+        assertEquals(SessionResult.Failure(SessionError.NotConnected), session.setSleeping(true))
+        assertEquals(SessionResult.Failure(SessionError.NotConnected), session.renameDevice("Quad"))
+        assertEquals(SessionResult.Failure(SessionError.NotConnected), session.configAutoSleep(true, 60))
+        assertEquals(SessionResult.Failure(SessionError.NotConnected), session.playStoredResources(listOf(dummyId)))
+        assertEquals(SessionResult.Failure(SessionError.NotConnected), session.uploadAndPlay(dummyId, ResourceType.STILL, listOf(dummyFrame)))
+        assertEquals(SessionResult.Failure(SessionError.NotConnected), session.deleteResource(dummyId))
+        assertEquals(SessionResult.Failure(SessionError.NotConnected), session.clearAllStorage())
+
+        assertEquals(
+            SessionResult.Failure(SessionError.Transport(BleError.BluetoothDisabled)),
+            session.connect("00:15:83:00:00:01"),
+        )
+        assertEquals(ConnectionState.Disconnected, session.state.value)
+    }
+
+    @Test
+    fun `BleTransport models StorageUsage, WheelAlbum, ScannedDevice, and in-memory stores edge cases`() {
+        assertTrue(ScannedDevice("AA:BB:CC:DD:EE:FF", "Balight032", -50).isLikelySwaglight)
+        assertTrue(ScannedDevice("AA:BB:CC:DD:EE:FF", null, -50, setOf(BleServiceUuids.FALLBACK_SERVICE)).isLikelySwaglight)
+        assertTrue(ScannedDevice("00:15:83:11:22:33", null, -50).isLikelySwaglight)
+        assertFalse(ScannedDevice("AA:BB:CC:DD:EE:FF", "Headphones", -50).isLikelySwaglight)
+
+        val usageFromSlots = StorageUsage.from(usedSlots = 9, remainingCapacity = 9, maxObservedCapacity = 0)
+        assertEquals(50, usageFromSlots.percentFull)
+        val usageFromCap = StorageUsage.from(usedSlots = 2, remainingCapacity = 3, maxObservedCapacity = 15)
+        assertEquals(80, usageFromCap.percentFull)
+
+        val album = WheelAlbum.create("a1", "   ", List(12) { "p$it" })
+        assertEquals("Untitled Album", album.name)
+        assertEquals(WheelAlbum.MAX_ITEMS, album.presetIds.size)
+
+        val slotStore = InMemoryWheelSlotStore()
+        slotStore.save(PairedLight(WheelSlot.FRONT, "00:15:83:00:00:01", "Front"))
+        assertEquals(1, slotStore.loadAll().size)
+        slotStore.remove(WheelSlot.FRONT)
+        assertTrue(slotStore.loadAll().isEmpty())
+
+        val albumStore = InMemoryAlbumStore()
+        albumStore.save(album)
+        assertEquals(1, albumStore.loadAll().size)
+        albumStore.delete("a1")
+        assertTrue(albumStore.loadAll().isEmpty())
+
+        val labelStore = InMemoryResourceLabelStore()
+        val id = ResourceId("11".repeat(32))
+        labelStore.saveLabel(id, "Spiral")
+        assertEquals("Spiral", labelStore.loadAll()[id.hex])
+    }
 }

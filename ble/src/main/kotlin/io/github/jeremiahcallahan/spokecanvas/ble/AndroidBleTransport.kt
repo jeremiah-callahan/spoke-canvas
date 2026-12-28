@@ -318,7 +318,7 @@ class AndroidBleTransport(
             android.bluetooth.BluetoothDevice.TRANSPORT_LE,
         )
 
-    private fun resolveSwaglightCharacteristics(
+    internal fun resolveSwaglightCharacteristics(
         activeGatt: BluetoothGatt,
     ): Pair<BluetoothGattCharacteristic, BluetoothGattCharacteristic>? {
         val primary = activeGatt.getService(UUID.fromString(BleServiceUuids.PRIMARY_SERVICE))
@@ -388,7 +388,7 @@ class AndroidBleTransport(
         )
     }
 
-    private val gattCallback = object : BluetoothGattCallback() {
+    internal val gattCallback = object : BluetoothGattCallback() {
         @SuppressLint("MissingPermission")
         override fun onConnectionStateChange(cbGatt: BluetoothGatt, status: Int, newState: Int) {
             val label = if (newState == BluetoothProfile.STATE_CONNECTED && status == BluetoothGatt.GATT_SUCCESS) {

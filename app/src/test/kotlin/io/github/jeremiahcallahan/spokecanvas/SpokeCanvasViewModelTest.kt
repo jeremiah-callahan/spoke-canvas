@@ -400,4 +400,115 @@ class SpokeCanvasViewModelTest {
 
         vm.onClearedForTest()
     }
+
+    @Test
+    fun `viewmodel covers wheel slot switching, GIF merger, album deletion, error mapping, and banner actions`() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val peripheral = FakeSwaglightPeripheral(mainVersion = 1, minVersion = 2)
+        val slotStore = InMemoryWheelSlotStore()
+        val vm = SpokeCanvasViewModel(
+            transport = peripheral,
+            slotStore = slotStore,
+            ioDispatcher = dispatcher,
+            mainDispatcher = dispatcher,
+        )
+
+        // Wheel slot switching & no-op same slot
+        vm.selectWheelSlot(WheelSlot.FRONT)
+        vm.selectWheelSlot(WheelSlot.REAR)
+        assertEquals(WheelSlot.REAR, vm.uiState.value.activeSlot)
+
+        // Reverse display & brightness edge clamps
+        vm.setReverseDisplay(true)
+        assertTrue(vm.uiState.value.reverseDisplay)
+        vm.setBrightness(100)
+        vm.setBrightness(150)
+        assertEquals(100, vm.uiState.value.brightnessPercent)
+
+        // GIF merger validation (<2 fails, >=2 produces animated preview)
+        vm.mergePresetsAsGifAndPreview("Bad", listOf("rainbow_spiral"))
+        assertNotNull(vm.uiState.value.errorMessage)
+        vm.mergePresetsAsGifAndPreview("Dual", listOf("rainbow_spiral", "neon_pinwheel"), frameDelayMs = 400)
+        assertNull(vm.uiState.value.errorMessage)
+        assertTrue(vm.uiState.value.isImportedPreview)
+        assertEquals(2, vm.uiState.value.previewFrames.size)
+
+        // Album validation & deletion
+        vm.saveAlbum("Empty", emptyList())
+        assertNotNull(vm.uiState.value.errorMessage)
+        vm.saveAlbum("Night", listOf("rainbow_spiral"))
+        val albumId = vm.uiState.value.albums.single().id
+        vm.uploadAndPlayAlbum(albumId) // disconnected guard
+        assertNotNull(vm.uiState.value.errorMessage)
+        vm.deleteAlbum(albumId)
+        assertTrue(vm.uiState.value.albums.isEmpty())
+
+        // Connect, upload merged GIF, playAllStoredItems, blank rename guard, cancelUpload, disconnect, connectActiveSlot
+        vm.pairAndConnect(ScannedDevice("00:15:83:00:00:01", "balight032", -55))
+        advanceUntilIdle()
+        vm.uploadSelectedPreview()
+        advanceUntilIdle()
+        assertEquals(1, vm.uiState.value.storedResourceIds.size)
+
+        vm.playAllStoredItems()
+        advanceUntilIdle()
+        assertNull(vm.uiState.value.errorMessage)
+
+        vm.renameActiveLight("   ")
+        assertNotNull(vm.uiState.value.errorMessage)
+        vm.dismissBanner()
+        assertNull(vm.uiState.value.errorMessage)
+
+        vm.reportError("Custom error")
+        assertEquals("Custom error", vm.uiState.value.errorMessage)
+        vm.cancelUpload()
+        vm.disconnect()
+        advanceUntilIdle()
+        assertFalse(vm.uiState.value.isConnected)
+
+        // Reconnect via saved active slot
+        vm.connectActiveSlot()
+        advanceUntilIdle()
+        assertTrue(vm.uiState.value.isConnected)
+
+        vm.onClearedForTest()
+    }
+
+    @Test
+    fun `viewmodel maps every BLE transport error into a human-readable message`() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val errors = listOf(
+            io.github.jeremiahcallahan.spokecanvas.core.BleError.BluetoothDisabled to "Bluetooth is turned off",
+            io.github.jeremiahcallahan.spokecanvas.core.BleError.MissingPermissions to "permissions",
+            io.github.jeremiahcallahan.spokecanvas.core.BleError.UnsupportedDevice("No 0xFF00") to "No 0xFF00",
+            io.github.jeremiahcallahan.spokecanvas.core.BleError.ConnectionFailed("GATT 133") to "GATT 133",
+            io.github.jeremiahcallahan.spokecanvas.core.BleError.Disconnected to "lost",
+            io.github.jeremiahcallahan.spokecanvas.core.BleError.WriteFailed("busy") to "busy",
+            io.github.jeremiahcallahan.spokecanvas.core.BleError.Timeout to "timed out",
+        )
+        for ((bleErr, expectedSubstr) in errors) {
+            val transport = object : io.github.jeremiahcallahan.spokecanvas.core.BleTransport {
+                override val isConnected = kotlinx.coroutines.flow.MutableStateFlow(false)
+                override val incomingPackets = kotlinx.coroutines.flow.emptyFlow<ByteArray>()
+                override val lastDisconnectReason = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
+                override fun scanDevices() = kotlinx.coroutines.flow.emptyFlow<ScannedDevice>()
+                override suspend fun connect(address: String) =
+                    io.github.jeremiahcallahan.spokecanvas.core.BleResult.Failure(bleErr)
+                override suspend fun writePacket(packet: ByteArray) =
+                    io.github.jeremiahcallahan.spokecanvas.core.BleResult.Failure(bleErr)
+                override suspend fun disconnect() = Unit
+            }
+            val vm = SpokeCanvasViewModel(
+                transport = transport,
+                slotStore = InMemoryWheelSlotStore(),
+                ioDispatcher = dispatcher,
+                mainDispatcher = dispatcher,
+            )
+            vm.pairAndConnect(ScannedDevice("00:15:83:00:00:01", "balight032", -55))
+            advanceUntilIdle()
+            val msg = vm.uiState.value.errorMessage.orEmpty()
+            assertTrue("Expected '$expectedSubstr' in '$msg'", expectedSubstr in msg)
+            vm.onClearedForTest()
+        }
+    }
 }
