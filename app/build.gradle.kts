@@ -39,8 +39,8 @@ android {
         applicationId = "io.github.jeremiahcallahan.spokecanvas"
         minSdk = 31
         targetSdk = 37
-        versionCode = 3
-        versionName = "0.2.1-beta"
+        versionCode = 4
+        versionName = "0.2.2-beta"
     }
 
     signingConfigs {
