@@ -80,6 +80,7 @@ Features that enrich creating and organizing graphics for the wheel lights.
 | **M-04** | **Multi-Photo to GIF Merger** | `BalightActivity` (`mergeBtnLayout`), `GifMaker`, `AnimatedGifMaker`, `LZWEncoder`, `NeuQuant` | Select multiple still images and combine them into an animated GIF with configurable frame delay. |
 | **M-05** | **DIY Paint & Text Editor** | `PainToolsActivity`, `paintpad/*` (Plain/Blur/Emboss/Text pens, Eraser, Shapes: Line/Curve/Circle/Oval/Rect/Square/Heart/Star, Undo/Redo, Hue/Sat/Lum sliders, Mirror, Color Picker) | Rebuild as a streamlined **circular wheel-canvas editor** (so you draw directly inside a wheel-shaped mask with center hub cutout!), supporting brush, basic shapes, curved/radial text, mirror symmetry, and undo/redo. |
 | **M-06** | **Camera Capture & Crop** | `CameraActivity`, `HomeActivity.cropPhoto` | Replace custom deprecated `android.hardware.Camera` activity with a simple system camera intent + circular crop tool (or drop if Photo Picker suffices). |
+| **M-07** | **Mega-GIF Mode & Uniform Frame Sampling** | *(New — not in original app)* | **Mega-GIF Mode:** Optional full-flash mode that clears on-device flash (`CMD 0x0A` with confirmation), slices a long GIF into consecutive `maxFrameCount`-frame chunks (6 frames/chunk on Quad `v1.2`) filling the entire empty `devContainerCapacity` (measured in 14.4 KB frames), and plays them back-to-back via `CMD 0x09` (`intervalMs = chunkFrames × playGapMs`). **Uniform Frame Sampling:** Evenly sample frames across the full GIF loop (scaling `playGapMs`, `>= 200 ms`) instead of truncating after `maxFrameCount`. |
 
 ---
 
@@ -151,8 +152,15 @@ Keep the Phase 1 wire bit-packing layer (`PolarFrame ↔ ByteArray(14400)`) 100%
 4. **Phase 2 — Full Device & Library Management**
    - Features: `C-02` (if hardware needs it), `C-07` (storage capacity & % full indicator + full stored-item browser & replay), `C-09`, `C-11`, `C-13`, `M-03`, `M-04`.
    - Storage capacity / % full gauge, full on-device flash browser, playlists/albums, slideshow intervals, reverse display, rename, and GIF merger.
-5. **Phase 3 — Creative & Riding Extras**
-   - Features: `M-05` (circular wheel DIY editor + live POV preview), `R-01`–`R-02` (battery & live wheel Hall-sensor speedometer).
+5. **Phase 3 — Creative, Mega-GIF & Riding Extras**
+   - Features: `M-07` (**Mega-GIF Mode** full-flash chained 6-frame segments + **uniform even-interval GIF frame sampling**), `M-05` (circular wheel DIY editor + live POV preview), `R-01`–`R-02` (battery & live wheel Hall-sensor speedometer).
+   - **Mega-GIF Mode Design Spec (`M-07`):**
+     - **Hardware facts (live-verified on `Balight032` v1.2):** `maxFrameCount = 6` frames per single `CMD 0x08` GIF; `devContainerCapacity` counts remaining `14,400`-byte frames (verified `7 → 3` after uploading 4-frame `Pulse Rings`); each `CMD 0x05` flash commit takes `~706–780 ms`.
+     - **Pure-JVM `:imaging` / `:core` pipeline:**
+       1. Add deterministic `sampleFramesEvenly(frames, targetCount)` in `:imaging` that preserves full animation loop coverage and scales per-frame `delayMs` proportionally (clamped to `>= 200 ms` firmware minimum).
+       2. Add `planMegaGifSegments(frames, maxFramesPerGif, maxTotalFrames)` in `:core` that partitions the sampled frames into consecutive segments of size `<= maxFramesPerGif` (e.g., 6 + 6 + … up to empty-flash `devContainerCapacity`, capped at `18` slots).
+       3. Upload flow: prompt user to confirm clearing existing light storage (`CMD 0x0A`), read refreshed empty `devContainerCapacity`, upload each segment via `CMD 0x08`/`0x04`/`0x03`/`0x05`, and launch seamless sequential playback via `CMD 0x09` (`PlayRes`, `randomize = false`, `intervalMs = maxFramesPerGif * effectivePlayGapMs`).
+       4. UI: show a **Mega-GIF (Use Full Flash)** toggle + estimated frame budget & upload time (~4.9 s/frame) whenever an imported GIF has more frames than `state.maxFrameCount`, plus a live POV preview showing the evenly sampled full-loop animation.
 6. **Phase 5 — Companion MCP Integrations *(Standalone Desktop / CLI Server — Android App Stays 100% Offline)***
    - Separate companion MCP server reusing pure-JVM `:protocol` and `:imaging` modules (preserving zero `INTERNET` permission in the Android APK):
      - Prompt-to-Wheel-Art pattern/GIF generator tools (`#37`),

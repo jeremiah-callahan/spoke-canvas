@@ -89,6 +89,7 @@ Complete inventory of every feature discovered in the decompiled `com.lemaker.sw
 | # | Feature | Notes | Suggested Status | Decision |
 |---|---|---|---|---|
 | **36** | **`:imaging` Polar Pipeline Upgrades (`I-01`–`I-06`)** | Exact polar decoder + live spinning-wheel POV simulator, polar-wedge supersampling, gamma + black-floor cutoff, alpha/hub framing, polar-native presets, precomputed LUT | Keep (Phase 1.5 — post-validation) | _Keep (locked)_ |
+| **36b** | **Mega-GIF Mode & Smart Frame Sampling *(New)*** | **Mega-GIF Mode:** Clear on-device flash (`CMD 0x0A`, with user confirmation) and automatically slice a long GIF into consecutive `maxFrameCount`-sized segments (e.g., 2–3 × 6-frame chunks up to full empty `devContainerCapacity` frames) chained seamlessly via `CMD 0x09` (`intervalMs = segmentFrames × playGapMs`) to dedicate the entire flash memory to one long animation. **Smart Frame Sampling:** Uniformly sample evenly spaced frames across the full GIF loop (scaling `playGapMs`, clamped `>= 200 ms`) instead of truncating with `.take(maxFrameCount)`. | Keep (Phase 3) | _Keep (Phase 3)_ |
 
 ---
 
