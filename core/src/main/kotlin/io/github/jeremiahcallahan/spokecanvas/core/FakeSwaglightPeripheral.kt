@@ -34,6 +34,8 @@ class FakeSwaglightPeripheral(
     private var simulateFlashFull: Boolean = false,
     private val disconnectAfterChunks: Int? = null,
     private val disconnectReason: String? = null,
+    private val rxPacketSize: Int = FrameCodec.DEFAULT_BLE_PACKET_SIZE,
+    private val emitUnsolicitedSpeedOnChunk: Int? = null,
     private val advertisedDevices: List<ScannedDevice> = listOf(
         ScannedDevice(
             address = "00:15:83:AA:BB:CC",
@@ -47,7 +49,7 @@ class FakeSwaglightPeripheral(
     private val _isConnected = MutableStateFlow(false)
     override val isConnected: StateFlow<Boolean> = _isConnected.asStateFlow()
 
-    private val _incomingPackets = MutableSharedFlow<ByteArray>(extraBufferCapacity = 256)
+    private val _incomingPackets = MutableSharedFlow<ByteArray>(extraBufferCapacity = 1024)
     override val incomingPackets: Flow<ByteArray> = _incomingPackets.asSharedFlow()
 
     private val _lastDisconnectReason = MutableStateFlow<String?>(null)
@@ -172,6 +174,9 @@ class FakeSwaglightPeripheral(
 
             SwaglightCommands.OPCODE_TRANS_RES -> {
                 receivedChunkCount++
+                if (emitUnsolicitedSpeedOnChunk != null && receivedChunkCount == emitUnsolicitedSpeedOnChunk) {
+                    emitUnsolicitedSpeedTelemetry("15.4")
+                }
                 if (disconnectAfterChunks != null && receivedChunkCount >= disconnectAfterChunks) {
                     _lastDisconnectReason.value = disconnectReason
                     _isConnected.value = false
@@ -268,7 +273,7 @@ class FakeSwaglightPeripheral(
     }
 
     private fun emitFrame(frame: ByteArray) {
-        for (chunk in FrameCodec.chunkForBle(frame)) {
+        for (chunk in FrameCodec.chunkForBle(frame, maxPacketSize = rxPacketSize)) {
             _incomingPackets.tryEmit(chunk)
         }
     }

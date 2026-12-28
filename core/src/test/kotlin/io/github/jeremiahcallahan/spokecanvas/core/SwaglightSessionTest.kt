@@ -10,11 +10,15 @@ import io.github.jeremiahcallahan.spokecanvas.protocol.UnsolicitedEvent
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -242,5 +246,166 @@ class SwaglightSessionTest {
         )
         val stage = session.activeTransferDetail.value
         assertTrue("Expected stage detail mentioning Frame 1/2, got $stage", stage != null && "Frame 1/2" in stage)
+    }
+
+    @Test
+    fun `chunk retry exhaustion returns Timeout with exact failing chunk detail`() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        // Drop 10 ACKs so all 3 retries (4 total attempts) time out cleanly
+        val peripheral = FakeSwaglightPeripheral(dropNextChunkAcks = 10)
+        val session = SwaglightSession(
+            transport = peripheral,
+            dispatcher = dispatcher,
+            chunkTimeoutMs = 500L,
+            maxChunkRetries = 2,
+            pacing = UploadPacingConfig.NONE,
+        )
+        session.connect("00:15:83:00:00:01")
+
+        val frame = testFrameBytes()
+        val result = session.uploadAndPlay(
+            resourceId = ResourceId.fromSha256(frame),
+            type = ResourceType.STILL,
+            frames = listOf(EncodedFrame(frame, delayMs = 200)),
+        )
+        assertEquals(SessionResult.Failure(SessionError.Timeout), result)
+        assertEquals(3, peripheral.receivedChunkCount) // 1 initial attempt + 2 retries
+        assertEquals("Frame 1/1 · chunk 1/15", session.activeTransferDetail.value)
+        session.disconnect()
+    }
+
+    @Test
+    fun `unsolicited CMD 0x10 speed telemetry mid-upload does not disrupt chunk ACKs`() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val peripheral = FakeSwaglightPeripheral(
+            mainVersion = 1,
+            minVersion = 2,
+            emitUnsolicitedSpeedOnChunk = 5,
+        )
+        val session = SwaglightSession(
+            transport = peripheral,
+            dispatcher = dispatcher,
+            pacing = UploadPacingConfig.NONE,
+        )
+        session.connect("00:15:83:00:00:01")
+
+        val speedDeferred = async(start = CoroutineStart.UNDISPATCHED) { session.events.first() }
+        val frame = testFrameBytes()
+        val result = session.uploadAndPlay(
+            resourceId = ResourceId.fromSha256(frame),
+            type = ResourceType.STILL,
+            frames = listOf(EncodedFrame(frame, delayMs = 200)),
+        )
+        assertTrue("Upload should succeed despite mid-transfer speed packet: $result", result is SessionResult.Success)
+        assertEquals(UnsolicitedEvent.SpeedTelemetry("15.4"), speedDeferred.await())
+        session.disconnect()
+    }
+
+    @Test
+    fun `heavily fragmented 1-byte RX BLE notifications reassemble cleanly across handshake and upload`() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val peripheral = FakeSwaglightPeripheral(
+            mainVersion = 1,
+            minVersion = 2,
+            rxPacketSize = 1, // splits right through 0x68 0x68 header and every frame byte
+        )
+        val session = SwaglightSession(
+            transport = peripheral,
+            dispatcher = dispatcher,
+            pacing = UploadPacingConfig.NONE,
+        )
+
+        val conn = session.connect("00:15:83:00:00:01")
+        assertTrue("Connect failed under 1-byte RX fragmentation: $conn", conn is SessionResult.Success)
+
+        val frame = testFrameBytes()
+        val upload = session.uploadAndPlay(
+            resourceId = ResourceId.fromSha256(frame),
+            type = ResourceType.STILL,
+            frames = listOf(EncodedFrame(frame, delayMs = 200)),
+        )
+        assertTrue("Upload failed under 1-byte RX fragmentation: $upload", upload is SessionResult.Success)
+        session.disconnect()
+    }
+
+    @Test
+    fun `reconnecting after mid-upload disconnect clears stale disconnect reason and succeeds`() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val peripheral = FakeSwaglightPeripheral(
+            mainVersion = 1,
+            minVersion = 2,
+            disconnectAfterChunks = 2,
+            disconnectReason = "BLE link timeout (HCI 34)",
+        )
+        val session = SwaglightSession(
+            transport = peripheral,
+            dispatcher = dispatcher,
+            pacing = UploadPacingConfig.NONE,
+        )
+        session.connect("00:15:83:00:00:01")
+
+        val frame = testFrameBytes()
+        val failed = session.uploadAndPlay(
+            resourceId = ResourceId.fromSha256(frame),
+            type = ResourceType.STILL,
+            frames = listOf(EncodedFrame(frame, delayMs = 200)),
+        )
+        assertEquals(SessionResult.Failure(SessionError.Disconnected), failed)
+        assertEquals("BLE link timeout (HCI 34)", session.lastDisconnectReason.value)
+
+        // Reconnect clears stale disconnect reason and restores Connected state cleanly
+        val reconnected = session.connect("00:15:83:00:00:01")
+        assertTrue("Reconnect should succeed cleanly: $reconnected", reconnected is SessionResult.Success)
+        assertNull(session.lastDisconnectReason.value)
+        assertTrue(session.refreshDeviceInfo() is SessionResult.Success)
+        session.disconnect()
+    }
+
+    @Test
+    fun `cancelling upload mid-transfer unlocks commandMutex cleanly for subsequent commands`() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val peripheral = FakeSwaglightPeripheral(mainVersion = 1, minVersion = 2)
+        val session = SwaglightSession(
+            transport = peripheral,
+            dispatcher = dispatcher,
+            pacing = UploadPacingConfig.DEFAULT,
+        )
+        session.connect("00:15:83:00:00:01")
+
+        val frame = testFrameBytes()
+        val uploadJob = launch {
+            session.uploadAndPlay(
+                resourceId = ResourceId.fromSha256(frame),
+                type = ResourceType.GIF,
+                frames = listOf(EncodedFrame(frame, delayMs = 200), EncodedFrame(frame, delayMs = 200)),
+            )
+        }
+        // Cancel mid-upload during pacing delay
+        testScheduler.advanceTimeBy(300L)
+        uploadJob.cancel()
+        advanceUntilIdle()
+
+        // Subsequent command must NOT deadlock or fail
+        val info = session.refreshDeviceInfo()
+        assertTrue("Session should remain healthy after cancelled upload: $info", info is SessionResult.Success)
+        session.disconnect()
+    }
+
+    @Test
+    fun `concurrent session commands serialize cleanly without interleaving frames`() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val peripheral = FakeSwaglightPeripheral(mainVersion = 1, minVersion = 2)
+        val session = SwaglightSession(transport = peripheral, dispatcher = dispatcher)
+        session.connect("00:15:83:00:00:01")
+
+        val results = listOf(
+            async { session.setSleeping(true) },
+            async { session.setSleeping(false) },
+            async { session.refreshDeviceInfo() },
+        ).awaitAll()
+
+        assertTrue("All serialized commands should succeed: $results", results.all { it is SessionResult.Success })
+        assertFalse((session.state.value as ConnectionState.Connected).deviceInfo.isSleeping)
+        session.disconnect()
     }
 }

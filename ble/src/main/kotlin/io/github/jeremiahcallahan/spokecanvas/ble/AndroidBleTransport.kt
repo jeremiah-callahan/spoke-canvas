@@ -59,7 +59,7 @@ class AndroidBleTransport(
     private val _isConnected = MutableStateFlow(false)
     override val isConnected: StateFlow<Boolean> = _isConnected.asStateFlow()
 
-    private val _incomingPackets = MutableSharedFlow<ByteArray>(extraBufferCapacity = 256)
+    private val _incomingPackets = MutableSharedFlow<ByteArray>(extraBufferCapacity = 1024)
     override val incomingPackets: Flow<ByteArray> = _incomingPackets.asSharedFlow()
 
     private val _lastDisconnectReason = MutableStateFlow<String?>(null)
@@ -71,10 +71,10 @@ class AndroidBleTransport(
     @Volatile
     private var txCharacteristic: BluetoothGattCharacteristic? = null
 
-    private val pendingConnect = AtomicReference<CompletableDeferred<Int>?>(null)
-    private val pendingServices = AtomicReference<CompletableDeferred<Int>?>(null)
-    private val pendingDescriptorWrite = AtomicReference<CompletableDeferred<Int>?>(null)
-    private val pendingCharacteristicWrite = AtomicReference<CompletableDeferred<Int>?>(null)
+    private val pendingConnect = PendingGattOp()
+    private val pendingServices = PendingGattOp()
+    private val pendingDescriptorWrite = PendingGattOp()
+    private val pendingCharacteristicWrite = PendingGattOp()
 
     @SuppressLint("MissingPermission")
     override fun scanDevices(): Flow<ScannedDevice> = callbackFlow {
@@ -141,12 +141,11 @@ class AndroidBleTransport(
             return@withLock BleResult.Failure(BleError.ConnectionFailed("Invalid Bluetooth address: $address"))
         }
 
-        val connectDeferred = CompletableDeferred<Int>()
-        pendingConnect.set(connectDeferred)
+        val connectDeferred = pendingConnect.begin()
 
         val newGatt = connectGattCompat(device)
         if (newGatt == null) {
-            pendingConnect.compareAndSet(connectDeferred, null)
+            pendingConnect.clear(connectDeferred)
             return@withLock BleResult.Failure(BleError.ConnectionFailed("connectGatt returned null"))
         }
         gatt = newGatt
@@ -160,8 +159,7 @@ class AndroidBleTransport(
             return@withLock BleResult.Failure(BleError.ConnectionFailed("GATT connect status $connectStatus"))
         }
 
-        val servicesDeferred = CompletableDeferred<Int>()
-        pendingServices.set(servicesDeferred)
+        val servicesDeferred = pendingServices.begin()
         if (!newGatt.discoverServices()) {
             closeGattLocked()
             return@withLock BleResult.Failure(BleError.ConnectionFailed("discoverServices failed to start"))
@@ -193,8 +191,7 @@ class AndroidBleTransport(
         }
         val cccd = rxChar.getDescriptor(UUID.fromString(BleServiceUuids.CCCD))
         if (cccd != null) {
-            val descDeferred = CompletableDeferred<Int>()
-            pendingDescriptorWrite.set(descDeferred)
+            val descDeferred = pendingDescriptorWrite.begin()
             val started = writeDescriptorCompat(newGatt, cccd, BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE)
             if (!started) {
                 closeGattLocked()
@@ -215,15 +212,14 @@ class AndroidBleTransport(
             if (newGatt.setCharacteristicNotification(txChar, true)) {
                 val txCccd = txChar.getDescriptor(UUID.fromString(BleServiceUuids.CCCD))
                 if (txCccd != null) {
-                    val txDescDeferred = CompletableDeferred<Int>()
-                    pendingDescriptorWrite.set(txDescDeferred)
+                    val txDescDeferred = pendingDescriptorWrite.begin()
                     if (writeDescriptorCompat(newGatt, txCccd, BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE)) {
                         val ignoredStatus = awaitDeferred(txDescDeferred)
                         if (ignoredStatus == null) {
-                            pendingDescriptorWrite.compareAndSet(txDescDeferred, null)
+                            pendingDescriptorWrite.clear(txDescDeferred)
                         }
                     } else {
-                        pendingDescriptorWrite.compareAndSet(txDescDeferred, null)
+                        pendingDescriptorWrite.clear(txDescDeferred)
                     }
                 }
             }
@@ -248,8 +244,7 @@ class AndroidBleTransport(
             return@withLock BleResult.Failure(BleError.Disconnected)
         }
 
-        val writeDeferred = CompletableDeferred<Int>()
-        pendingCharacteristicWrite.set(writeDeferred)
+        val writeDeferred = pendingCharacteristicWrite.begin()
 
         val startMs = System.currentTimeMillis()
         if (packet.size >= 7 && packet[0] == 0x68.toByte() && packet[1] == 0x68.toByte()) {
@@ -260,12 +255,12 @@ class AndroidBleTransport(
 
         val started = writeCharacteristicCompat(activeGatt, tx, packet)
         if (!started) {
-            pendingCharacteristicWrite.compareAndSet(writeDeferred, null)
+            pendingCharacteristicWrite.clear(writeDeferred)
             Log.w(TAG, "TX writeCharacteristic rejected (len=${packet.size})")
             return@withLock BleResult.Failure(BleError.WriteFailed("GATT writeCharacteristic rejected"))
         }
         val status = awaitDeferred(writeDeferred) ?: run {
-            pendingCharacteristicWrite.compareAndSet(writeDeferred, null)
+            pendingCharacteristicWrite.clear(writeDeferred)
             Log.w(TAG, "TX write timeout after ${System.currentTimeMillis() - startMs}ms")
             return@withLock BleResult.Failure(BleError.Timeout)
         }
@@ -290,10 +285,10 @@ class AndroidBleTransport(
 
     @SuppressLint("MissingPermission")
     private fun closeGattLocked() {
-        pendingConnect.getAndSet(null)?.cancel()
-        pendingServices.getAndSet(null)?.cancel()
-        pendingDescriptorWrite.getAndSet(null)?.cancel()
-        pendingCharacteristicWrite.getAndSet(null)?.cancel()
+        pendingConnect.cancel()
+        pendingServices.cancel()
+        pendingDescriptorWrite.cancel()
+        pendingCharacteristicWrite.cancel()
 
         val current = gatt
         gatt = null
@@ -403,14 +398,14 @@ class AndroidBleTransport(
             }
             Log.d(TAG, "onConnectionStateChange status=$status ($label) newState=$newState")
             if (newState == BluetoothProfile.STATE_CONNECTED && status == BluetoothGatt.GATT_SUCCESS) {
-                pendingConnect.getAndSet(null)?.complete(BluetoothGatt.GATT_SUCCESS)
+                pendingConnect.complete(BluetoothGatt.GATT_SUCCESS)
             } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
                 _lastDisconnectReason.value = formatGattStatus(status)
                 val connectCode = if (status == BluetoothGatt.GATT_SUCCESS) -1 else status
-                pendingConnect.getAndSet(null)?.complete(connectCode)
-                pendingServices.getAndSet(null)?.complete(-1)
-                pendingDescriptorWrite.getAndSet(null)?.complete(-1)
-                pendingCharacteristicWrite.getAndSet(null)?.complete(-1)
+                pendingConnect.complete(connectCode)
+                pendingServices.complete(-1)
+                pendingDescriptorWrite.complete(-1)
+                pendingCharacteristicWrite.complete(-1)
                 _isConnected.value = false
                 if (cbGatt === gatt) {
                     gatt = null
@@ -427,11 +422,11 @@ class AndroidBleTransport(
         }
 
         override fun onServicesDiscovered(gatt: BluetoothGatt, status: Int) {
-            pendingServices.getAndSet(null)?.complete(status)
+            pendingServices.complete(status)
         }
 
         override fun onDescriptorWrite(gatt: BluetoothGatt, descriptor: BluetoothGattDescriptor, status: Int) {
-            pendingDescriptorWrite.getAndSet(null)?.complete(status)
+            pendingDescriptorWrite.complete(status)
         }
 
         override fun onCharacteristicWrite(
@@ -439,7 +434,7 @@ class AndroidBleTransport(
             characteristic: BluetoothGattCharacteristic,
             status: Int,
         ) {
-            pendingCharacteristicWrite.getAndSet(null)?.complete(status)
+            pendingCharacteristicWrite.complete(status)
         }
 
         override fun onCharacteristicChanged(
@@ -495,5 +490,32 @@ class AndroidBleTransport(
             257 -> "GATT failure (status 257)"
             else -> "BLE status $status (0x${status.toString(16).uppercase()})"
         }
+    }
+}
+
+/**
+ * Lock-free single-slot handoff between a coroutine waiting on a BLE GATT operation and Android's
+ * Binder callback thread. Clears the slot atomically via [AtomicReference.getAndSet] *before*
+ * completing the [CompletableDeferred] so a rapidly resumed next write cannot be wiped out.
+ */
+internal class PendingGattOp {
+    private val slot = AtomicReference<CompletableDeferred<Int>?>(null)
+
+    fun begin(): CompletableDeferred<Int> {
+        val next = CompletableDeferred<Int>()
+        slot.getAndSet(next)?.cancel()
+        return next
+    }
+
+    fun complete(status: Int) {
+        slot.getAndSet(null)?.complete(status)
+    }
+
+    fun clear(expected: CompletableDeferred<Int>) {
+        slot.compareAndSet(expected, null)
+    }
+
+    fun cancel() {
+        slot.getAndSet(null)?.cancel()
     }
 }
