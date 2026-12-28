@@ -30,8 +30,8 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Run full test and lint gate
-        run: ./gradlew test testDebugUnitTest lintDebug --stacktrace
+      - name: Run full test, coverage, and lint gate
+        run: ./gradlew test testDebugUnitTest jacocoCoverageReport lintDebug --stacktrace
 
       - name: Decode release keystore (if configured in repository secrets)
         id: keystore

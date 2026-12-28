@@ -11,6 +11,14 @@ plugins {
     alias(libs.plugins.compose.compiler) apply false
 }
 
+val jacocoLineFloors = mapOf(
+    "protocol" to "0.90",
+    "imaging" to "0.90",
+    "core" to "0.90",
+    "app" to "0.85",
+    "ble" to "0.40",
+)
+
 val jacocoExcludes = listOf(
     "**/R.class",
     "**/R$*.class",
@@ -62,11 +70,12 @@ subprojects {
             sourceDirectories.setFrom(sourceDirs)
         }
 
-        // Enforce >= 90% line coverage on pure-JVM modules (:protocol, :imaging, :core)
-        if (project.name in setOf("protocol", "imaging", "core")) {
+        // Enforce minimum JaCoCo line-coverage floor across every module
+        val minimumLineRatio = jacocoLineFloors[project.name]
+        if (minimumLineRatio != null) {
             tasks.register<JacocoCoverageVerification>("jacocoVerify") {
                 group = "verification"
-                description = "Verifies minimum line coverage for pure-JVM module :${project.name}"
+                description = "Verifies minimum line coverage ($minimumLineRatio) for :${project.name}"
                 dependsOn("jacocoReport")
                 executionData.setFrom(execFiles)
                 classDirectories.setFrom(classDirs)
@@ -76,7 +85,7 @@ subprojects {
                         limit {
                             counter = "LINE"
                             value = "COVEREDRATIO"
-                            minimum = "0.90".toBigDecimal()
+                            minimum = minimumLineRatio.toBigDecimal()
                         }
                     }
                 }
@@ -87,12 +96,12 @@ subprojects {
 
 tasks.register("jacocoCoverageReport") {
     group = "verification"
-    description = "Generates JaCoCo coverage reports for all modules and verifies pure-JVM thresholds"
+    description = "Generates JaCoCo coverage reports and verifies line-coverage floors for all modules"
     dependsOn(
         ":protocol:jacocoVerify",
         ":imaging:jacocoVerify",
         ":core:jacocoVerify",
-        ":ble:jacocoReport",
-        ":app:jacocoReport",
+        ":ble:jacocoVerify",
+        ":app:jacocoVerify",
     )
 }

@@ -21,20 +21,25 @@ description: Engineering rules, TDD requirements, simplicity/reuse principles, l
 - **Minimal dependency footprint:** Prefer Kotlin stdlib and official AndroidX/Jetpack libraries over third-party dependencies.
 
 ## 4. Mandatory Test-Driven Development (Red → Green → Refactor)
-1. **Test first, always:** For every protocol command, frame parser, polar pixel encoder, GIF processor, BLE transfer state machine, repository, and ViewModel behavior, write a failing unit test *before* writing or modifying production code.
+1. **Test first, across every layer:** Before writing or modifying production code, write a failing unit test covering every new or changed behavior:
+   - Pure-JVM modules (`:protocol`, `:imaging`, `:core`): protocol commands, frame parsers, polar pixel encoders/decoders, GIF processors, BLE transfer state machine, and repositories.
+   - Android BLE wrapper (`:ble`): extracted pure-JVM concurrency seams (such as `PendingGattOp`) and Robolectric GATT/scanner/permission tests (`AndroidBleTransportRobolectricTest`).
+   - Android app layer (`:app`): ViewModel state & error mappings (`SpokeCanvasViewModelTest`), Robolectric storage & media adapters (`AndroidStorageAndMediaTest`), and JVM Jetpack Compose UI tests (`SpokeCanvasUiTest`).
 2. **Verify failure first (Red):** Run the test to confirm it fails for the expected reason before implementing the fix or feature.
 3. **Minimal implementation (Green):** Write the cleanest production code that makes the test pass, then refactor while keeping all tests green.
-4. **Bug fixes require regression tests:** Every bug fix must start with a failing test that reproduces the bug.
-5. **Deterministic tests:** Inject `CoroutineDispatcher` (using `TestDispatcher` in tests), time/clock sources, and `Random` into `:core` and `:ble` classes so retry delays, timeouts, and random slideshow order run deterministically in milliseconds with zero real sleeps.
-6. **Completion gate:** No task or milestone is complete until `./gradlew testDebugUnitTest`, formatting checks, and compiler/Android Lint checks pass with **zero skipped, ignored, or commented-out tests** and zero new warnings.
+4. **No test-free bugfix commits (including hardware-discovered bugs):** Every bug fix must include a regression test that fails without the fix and passes with it. When a bug is diagnosed live on physical hardware, live verification confirms the fix — *then* extract a deterministic test seam and add the failing regression test before committing.
+5. **Diff-level TDD accountability:** Every non-resource production `.kt` file touched in a commit must have a corresponding new or updated test (unless it is trivial Android lifecycle wiring such as `MainActivity` glue, which must be noted explicitly).
+6. **Deterministic tests:** Inject `CoroutineDispatcher` (using `TestDispatcher` in tests), time/clock sources, and `Random` into `:core` and `:ble` classes so retry delays, timeouts, and random slideshow order run deterministically in milliseconds with zero real sleeps.
+7. **Completion gate & coverage floors:** No task, commit, or release is complete until `./gradlew test testDebugUnitTest jacocoCoverageReport lintDebug` passes with **zero skipped, ignored, or commented-out tests**, zero new compiler/lint warnings, and every module above its enforced JaCoCo line-coverage floor (`:protocol` ≥ 90%, `:imaging` ≥ 90%, `:core` ≥ 90%, `:app` ≥ 85%, `:ble` ≥ 40% — ratcheting `:ble` upward whenever BLE logic changes).
 
 ## 5. Hardware-Isolated Clean Architecture & Typed Errors
 - **Pure JVM core modules (`:protocol`, `:imaging`, `:core`):**
-  - Must have **zero `android.*` imports** so ~90% of app logic runs fast on the JVM without a phone or emulator.
+  - Must have **zero `android.*` / `androidx.*` imports** so core logic runs fast on the JVM without a phone or emulator.
   - Own frame encoding/decoding, checksums, command/response models, polar LED pixel mapping, procedural wheel presets, GIF frame extraction, and the chunked transfer / retry / timeout state machine.
-- **Thin Android shell (`:ble`, `:app`):**
-  - Hide Android `BluetoothGatt` / `BluetoothLeScanner` behind a `BleTransport` interface.
-  - Provide a deterministic **`FakeSwaglightPeripheral`** test double in tests to cover connect, handshake, chunked image upload, packet loss/retry, timeout, mid-transfer disconnect, and anti-theft alert (`CMD 0x0F`) flows end-to-end.
+- **Testable Android shell (`:ble`, `:app`):**
+  - Hide Android `BluetoothGatt` / `BluetoothLeScanner` behind a `BleTransport` interface, and extract pure-JVM concurrency primitives (e.g., `PendingGattOp`) out of `BluetoothGattCallback` so race conditions can be stress-tested deterministically.
+  - Cover Android framework wrappers (`AndroidBleTransport`, `SharedPrefs*Store`, `AndroidMediaLoader`) with Robolectric JVM tests, and cover Compose screens/sheets/previews with JVM Compose UI tests (`SpokeCanvasUiTest`).
+  - Maintain the deterministic **`FakeSwaglightPeripheral`** test double in `:core` to cover connect, handshake, chunked image/GIF upload, packet loss/retry, timeout, mid-transfer disconnect, Hall telemetry (`CMD 0x10`/`0x12`), and storage management flows end-to-end.
 - **Typed errors (no swallowed exceptions):** Model protocol, imaging, and BLE failures as explicit sealed types (e.g., `BadChecksum`, `Timeout`, `Disconnected`, `FlashFull`) rather than catching generic `Exception` and returning `null` or silently logging.
 - **UI architecture:** Single unified Jetpack Compose UI driven by immutable state (`StateFlow`) and hardware capability flags — never duplicate screens per hardware variant.
 
